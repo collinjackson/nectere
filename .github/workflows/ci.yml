@@ -2,9 +2,9 @@ name: ci
 on:
   push:
     branches: [main]
-    paths: ["crypto/**", "client/**", "server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
+    paths: ["crypto/**", "crypto-wasm/**", "client/**", "server/**", "app/**", "tools/build_web.sh", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
   pull_request:
-    paths: ["crypto/**", "client/**", "server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
+    paths: ["crypto/**", "crypto-wasm/**", "client/**", "server/**", "app/**", "tools/build_web.sh", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -21,3 +21,24 @@ jobs:
       # crypto/src/e2e.rs is vendored verbatim (MIT) and not reformatted by us, so no fmt check.
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+
+  # The web app: crypto-wasm → WebAssembly, then Flutter web. nectere-server serves the result.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: (cd app && flutter analyze)
+      - run: ./tools/build_web.sh

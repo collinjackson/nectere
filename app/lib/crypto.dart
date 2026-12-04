@@ -1,0 +1,75 @@
+// Device crypto: the vendored MIT `e2e` module compiled to WebAssembly (crypto-wasm/), which
+// web/index.html loads as `window.nectereCrypto` before the app starts.
+import 'dart:convert';
+import 'dart:js_interop';
+
+@JS('nectereCrypto.generateDevice')
+external JSString _generateDevice();
+
+@JS('nectereCrypto.deviceInfo')
+external JSString _deviceInfo(JSString secret);
+
+@JS('nectereCrypto.deviceCode')
+external JSString _deviceCode(JSString encryptionKey, JSString signingKey);
+
+@JS('nectereCrypto.approveDevice')
+external JSString _approveDevice(JSString secret, JSString approverId, JSString deviceId,
+    JSString encryptionKey, JSString signingKey, JSString holdersJson);
+
+class DeviceKeys {
+  DeviceKeys(this.secret, this.encryptionKey, this.signingKey, this.code);
+  final String secret;
+  final String encryptionKey;
+  final String signingKey;
+  final String code;
+}
+
+DeviceKeys generateDevice() {
+  final m = jsonDecode(_generateDevice().toDart) as Map<String, dynamic>;
+  return DeviceKeys(m['secret'], m['encryptionKey'], m['signingKey'], m['code']);
+}
+
+DeviceKeys deviceFromSecret(String secret) {
+  final m = jsonDecode(_deviceInfo(secret.toJS).toDart) as Map<String, dynamic>;
+  return DeviceKeys(secret, m['encryptionKey'], m['signingKey'], m['code']);
+}
+
+String deviceCode(String encryptionKey, String? signingKey) {
+  try {
+    return _deviceCode(encryptionKey.toJS, (signingKey ?? '').toJS).toDart;
+  } catch (_) {
+    return '????';
+  }
+}
+
+/// Signs the approval and seals the handover. Returns `{signature, handover}`.
+Map<String, dynamic> approveDevice({
+  required String secret,
+  required String approverId,
+  required String deviceId,
+  required String encryptionKey,
+  required String signingKey,
+  required List<Map<String, dynamic>> holders,
+}) {
+  final out = _approveDevice(secret.toJS, approverId.toJS, deviceId.toJS, encryptionKey.toJS,
+      signingKey.toJS, jsonEncode(holders).toJS);
+  return jsonDecode(out.toDart) as Map<String, dynamic>;
+}
+
+@JS('nectereCrypto.openHandover')
+external JSString _openHandover(JSString secret, JSString deviceId, JSString approverId,
+    JSString sealed, JSString approverEncryptionKey, JSString approverSigningKey);
+
+/// Opens the handover sealed to this device. Returns `{signedByApprover, approverCode, payload}`.
+Map<String, dynamic> openHandover({
+  required String secret,
+  required String deviceId,
+  required String approverId,
+  required String sealed,
+  required String approverEncryptionKey,
+  required String approverSigningKey,
+}) {
+  final out = _openHandover(secret.toJS, deviceId.toJS, approverId.toJS, sealed.toJS,
+      approverEncryptionKey.toJS, approverSigningKey.toJS);
+  return jsonDecode(out.toDart) as Map<String, dynamic>;
+}

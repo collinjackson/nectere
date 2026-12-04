@@ -1,0 +1,99 @@
+// The Nexus wire protocol, as nectere-server speaks it. The app is served by the server it talks
+// to, so requests are same-origin.
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+class ApiError implements Exception {
+  ApiError(this.status, this.code, this.message);
+  final int status;
+  final String? code;
+  final String message;
+  @override
+  String toString() => code == null ? message : '$message ($code)';
+}
+
+class Device {
+  Device(this.raw);
+  final Map<String, dynamic> raw;
+  String get id => raw['id'] as String;
+  String get name => (raw['name'] as String?) ?? '';
+  String get state => (raw['state'] as String?) ?? '';
+  String get encryptionKey => raw['encryptionKey'] as String;
+  String? get signingKey => raw['signingKey'] as String?;
+}
+
+class DeviceLogin {
+  DeviceLogin(this.deviceCode, this.userCode, this.verificationUri, this.interval);
+  final String deviceCode;
+  final String userCode;
+  final String verificationUri;
+  final int interval;
+}
+
+class Api {
+  Api(this.base, {this.token});
+  final Uri base;
+  String? token;
+
+  Map<String, String> get _headers => {
+        'content-type': 'application/json',
+        if (token != null) 'authorization': 'Bearer $token',
+      };
+
+  Future<Map<String, dynamic>> _send(String method, String path, [Object? body]) async {
+    final uri = base.resolve(path);
+    final res = method == 'GET'
+        ? await http.get(uri, headers: _headers)
+        : await http.post(uri, headers: _headers, body: jsonEncode(body ?? {}));
+    final decoded = res.body.isEmpty ? <String, dynamic>{} : jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      final e = decoded is Map ? decoded['error'] : null;
+      if (e is Map) throw ApiError(res.statusCode, e['code'] as String?, '${e['message']}');
+      throw ApiError(res.statusCode, null, 'HTTP ${res.statusCode}');
+    }
+    return decoded as Map<String, dynamic>;
+  }
+
+  Future<DeviceLogin> startLogin() async {
+    final m = await _send('POST', '/v1/auth/device', {'client_id': 'nectere-web'});
+    return DeviceLogin(m['device_code'], m['user_code'],
+        (m['verification_uri_complete'] ?? m['verification_uri']) as String, (m['interval'] as num?)?.toInt() ?? 5);
+  }
+
+  /// Returns the access token once approved, or null while still pending.
+  Future<String?> pollLogin(DeviceLogin login) async {
+    try {
+      final m = await _send('POST', '/v1/auth/token', {
+        'device_code': login.deviceCode,
+        'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
+      });
+      return m['access_token'] as String;
+    } on ApiError catch (e) {
+      if (e.code == 'authorization_pending' || e.code == 'slow_down') return null;
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> whoami() => _send('GET', '/v1/auth/whoami');
+
+  Future<List<Device>> devices() async {
+    final m = await _send('GET', '/v1/devices');
+    return [for (final d in (m['devices'] as List)) Device(d as Map<String, dynamic>)];
+  }
+
+  Future<Device> registerDevice(String name, String encryptionKey, String signingKey) async =>
+      Device(await _send('POST', '/v1/devices', {
+        'name': name,
+        'kind': 'web',
+        'encryptionKey': encryptionKey,
+        'signingKey': signingKey,
+      }));
+
+  Future<Device> approveDevice(String id, String approverId, String signature, String handover) async =>
+      Device(await _send('POST', '/v1/devices/$id/approve', {
+        'approverDeviceId': approverId,
+        'signature': signature,
+        'handover': handover,
+      }));
+}

@@ -20,7 +20,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The web app is the same on every platform: build it once, ship it in every archive.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: ./tools/build_web.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: app/build/web
+
   build:
+    needs: web
     strategy:
       fail-fast: false
       matrix:
@@ -40,6 +62,11 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: web
+
       - name: Build nectere + nectere-server (release)
         run: cargo build --release --target ${{ matrix.target }} -p nectere-client -p nectere-server
 
@@ -49,6 +76,7 @@ jobs:
           mkdir "$d"
           cp "target/${{ matrix.target }}/release/nectere" "$d"/
           cp "target/${{ matrix.target }}/release/nectere-server" "$d"/
+          cp -R web "$d"/web
           cp README.md LICENSE "$d"/
           tar czf "$d.tar.gz" "$d"
           echo "ASSET=$d.tar.gz" >> "$GITHUB_ENV"
@@ -68,6 +96,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: nectere-*
           path: dist
           merge-multiple: true
       - name: Create the release

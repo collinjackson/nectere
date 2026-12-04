@@ -57,6 +57,22 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+### The web app
+
+The web app lives in `app/` (Flutter). Its device crypto is `crypto-wasm/`, the vendored crypto
+compiled to WebAssembly. You need [Flutter](https://docs.flutter.dev/get-started/install), the
+`wasm32-unknown-unknown` Rust target, `wasm-bindgen-cli` at the version in `Cargo.lock`, and a clang
+that can target wasm (on macOS, `brew install llvm`; Apple's clang can't):
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130
+./tools/build_web.sh        # → app/build/web, which nectere-server serves at /
+```
+
+Run `nectere-server` from the repository root and it finds `app/build/web` by itself; elsewhere,
+set `NECTERE_WEB_DIR`.
+
 The server integration test (`server/tests/interop.rs`) starts the `nectere-server` binary on port
 18799, so that port has to be free.
 
@@ -66,8 +82,10 @@ The server integration test (`server/tests/interop.rs`) starts the `nectere-serv
 |---|---|
 | `crypto/` | `nectere-crypto`: the vendored end-to-end crypto and its test vectors. |
 | `client/` | `nectere-client`: the HTTP client library (`src/lib.rs`, `src/models.rs`) and the `nectere` CLI (`src/bin/nectere.rs`). |
+| `crypto-wasm/` | `nectere-crypto-wasm`: browser bindings for the crypto (wasm-bindgen). |
+| `app/` | The Flutter web app. |
 | `server/` | `nectere-server`: the gateway (`src/main.rs`) and its integration test (`tests/interop.rs`). |
-| `tools/` | `make_screenshots.py`, which generates the README screenshots. |
+| `tools/` | `build_web.sh`, which builds the web app; `make_screenshots.py`, which generates the README screenshots. |
 | `docs/` | `images/`: the generated screenshots. |
 | [`PLAN.md`](PLAN.md) | The roadmap. |
 

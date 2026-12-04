@@ -6,7 +6,8 @@
 
 nectere is an open gateway server for the Nexus coding-agent protocol that you host yourself. The
 official [`nexus` CLI](https://github.com/nexus-xyz/nexus) can sign in to it instead of Nexus's
-hosted service, and it comes with a small CLI of its own, `nectere`.
+hosted service. It comes with its own web app, served by the server itself, and a small CLI,
+`nectere`.
 
 It is early software: sign-in, device pairing and approving further devices work today; session
 sync and control do not yet. Read [Current limitations](#current-limitations) before relying on it.
@@ -17,18 +18,19 @@ compatible with.
 ## Install
 
 Prebuilt binaries are attached to the
-[v0.2.0 release](https://github.com/collinjackson/nectere/releases/tag/v0.2.0) (a prerelease):
+[v0.3.0 release](https://github.com/collinjackson/nectere/releases/tag/v0.3.0) (a prerelease):
 
 | Platform | Archive |
 |---|---|
 | Linux x86_64 | `nectere-x86_64-unknown-linux-gnu.tar.gz` |
 | macOS, Apple silicon | `nectere-aarch64-apple-darwin.tar.gz` |
 
-Each archive holds two binaries: `nectere-server` (the gateway) and `nectere` (the CLI).
+Each archive holds two binaries, `nectere-server` (the gateway) and `nectere` (the CLI), and the
+`web/` folder the server serves as the web app. Keep `web/` next to `nectere-server`.
 
 ```sh
 # Linux x86_64; on an Apple silicon Mac, use nectere-aarch64-apple-darwin instead
-curl -LO https://github.com/collinjackson/nectere/releases/download/v0.2.0/nectere-x86_64-unknown-linux-gnu.tar.gz
+curl -LO https://github.com/collinjackson/nectere/releases/download/v0.3.0/nectere-x86_64-unknown-linux-gnu.tar.gz
 tar xzf nectere-x86_64-unknown-linux-gnu.tar.gz
 cd nectere-x86_64-unknown-linux-gnu
 ```
@@ -47,12 +49,33 @@ as described in [CONTRIBUTING.md](CONTRIBUTING.md).
 ```
 
 ```
-nectere-server (Nexus-compatible login slice) listening on 127.0.0.1:8799, public http://127.0.0.1:8799
+serving the web app from …/web
+nectere-server listening on 127.0.0.1:8799, public http://127.0.0.1:8799
 ```
 
 With no configuration the server listens on `127.0.0.1:8799`, so only programs on the same machine
 can reach it. It logs each request to stderr. Stop it with Ctrl-C; nothing is saved (see
 [Current limitations](#current-limitations)).
+
+## Use the web app
+
+Open the server's address, <http://127.0.0.1:8799>, in a browser. Nothing else to install.
+
+![The nectere web app: this browser is a trusted device, approved by the nectere CLI](docs/images/web.jpg)
+
+1. **Sign in.** An approval page opens in a new tab; approve the code there.
+2. **Pair this browser.** It generates device keys in the browser and registers the public half.
+   The first device on a server is trusted automatically.
+3. **Approve other devices.** When another device (a second browser, `nectere`, or the `nexus` CLI)
+   pairs, it shows up as pending with an **Approve** button. Compare its code with the one the new
+   device shows before approving. The browser signs the approval and seals the handover to the
+   new device; the server checks the signature.
+4. **Be approved.** If this browser is the new device, it shows its code for the approver to check,
+   then, once approved, the approver's code for you to check.
+
+The device crypto is the same vendored code the CLI uses, compiled to WebAssembly. The browser keeps
+its sign-in token and device key in this site's local storage, so use a browser profile you trust;
+see [Current limitations](#current-limitations).
 
 ## Sign in with the `nexus` CLI
 
@@ -200,7 +223,9 @@ CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are
 - **No accounts.** Everyone signs in as the same built-in user (`you@localhost`). The API needs a
   token from a sign-in, but the `/device` page that approves sign-ins asks for no credentials, so
   anyone who can reach the server can approve a sign-in for themselves.
-- **Only `nectere` devices can approve.** See [Devices](#devices).
+- **Only `nectere` devices (the web app or the CLI) can approve.** See [Devices](#devices).
+- **The web app keeps its device key in local storage**, readable by any script on the server's
+  origin. A non-extractable key is planned.
 - **Not implemented yet:**
   - session sync
   - driving or controlling sessions

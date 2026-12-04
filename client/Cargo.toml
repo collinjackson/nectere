@@ -1,6 +1,6 @@
 [package]
 name = "nectere-client"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "HTTP client for the Nexus wire protocol (public openapi contract)"

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="nectere — web client for a self-hosted Nexus-protocol server">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="nectere">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="icon" type="image/png" href="favicon.png"/>
+  <title>nectere</title>
+  <link rel="manifest" href="manifest.json">
+</head>
+<body>
+  <!-- Device crypto (the vendored MIT e2e module compiled to WebAssembly) loads before the app. -->
+  <script type="module">
+    import init, * as nc from './crypto/nectere_crypto_wasm.js';
+    await init();
+    window.nectereCrypto = nc;
+    const s = document.createElement('script');
+    s.src = 'flutter_bootstrap.js';
+    s.async = true;
+    document.body.appendChild(s);
+  </script>
+</body>
+</html>

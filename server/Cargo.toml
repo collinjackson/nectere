@@ -1,6 +1,6 @@
 [package]
 name = "nectere-server"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Open gateway speaking the Nexus wire protocol (Nexus-compatible clients can point --url here)"
@@ -16,6 +16,7 @@ rand = "0.8"
 humantime = "2"
 nectere-crypto = { path = "../crypto" }
 base64 = "=0.23.1"
+tower-http = { version = "0.6", features = ["fs"] }
 
 [dev-dependencies]
 nectere-client = { path = "../client" }

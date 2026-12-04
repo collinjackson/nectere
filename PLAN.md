@@ -33,6 +33,9 @@ Roadmap for nectere. Checked = done and verified.
 - [x] Bearer token required on devices, approve, and modules endpoints
 - [ ] Authenticate the `/device` sign-in approval page (today anyone who can reach the server can
       approve their own sign-in)
+- [ ] Run the `nexus` repo's own two-device acceptance test (`apps/cli/tests/session_sync_e2e.rs`,
+      MIT) against nectere-server in CI, built from source — it pairs by code, then syncs a
+      `nexus claude` session to a second device that decrypts every event. Our sync scoreboard.
 - [ ] Real accounts (today everyone is `you@localhost`)
 - [ ] Persist state (today in memory)
 - [ ] Revoke a device (`nexus devices revoke`)
@@ -41,7 +44,7 @@ Roadmap for nectere. Checked = done and verified.
 ## Milestone 3 — CI, releases, docs
 - [x] Unit + integration tests (`server/tests/interop.rs`)
 - [x] `interop.yml`: the `nexus` CLI signs in, pairs, and is approved by `nectere`, under QEMU
-- [x] `release.yml`: `nectere` + `nectere-server` for linux-x64 + macOS-arm64; v0.1.0 released
+- [x] `release.yml`: `nectere` + `nectere-server` for linux-x64 + macOS-arm64; released as v0.2.0, v0.3.0
 - [x] README as a self-hosting guide; CONTRIBUTING.md
 - [ ] linux-arm64 + macOS-x64 builds; signed macOS binaries
 
@@ -50,10 +53,16 @@ Roadmap for nectere. Checked = done and verified.
 - [x] `devices list|pair|approve` with a vendored-crypto device key
 - [ ] Fetch and decrypt sealed session events
 
-## Milestone 5 — phone app
+## Milestone 5 — web and phone app (`app/`, Flutter)
 - [x] Flutter toolchain installed
-- [ ] `flutter_rust_bridge` wrapper over `crypto/` + `client/`
-- [ ] Sign-in with a server field; device approval; session list; decrypted event view
+- [x] `crypto-wasm/`: the vendored crypto compiled to WebAssembly for the browser
+- [x] Web app served by nectere-server at `/`: sign-in, pair this browser, approve devices, open the
+      handover and show the approver's code; checked both ways against the `nectere` CLI
+- [x] CI builds the web app; release archives include it
+- [ ] Non-extractable device key in the browser (WebCrypto / IndexedDB) instead of local storage
+- [ ] Automated browser test of the web app in CI
+- [ ] Native builds (`flutter_rust_bridge` over `crypto/`) with a server field
+- [ ] Session list; decrypted event view
 - [ ] Push notifications
 
 ## Milestone 6 — driving sessions

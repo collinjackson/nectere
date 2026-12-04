@@ -1,0 +1,386 @@
+// nectere web: sign in to a nectere server, make this browser a device, and approve other devices.
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:web/web.dart' as web;
+
+import 'api.dart';
+import 'crypto.dart' as crypto;
+
+void main() => runApp(const NectereApp());
+
+class NectereApp extends StatelessWidget {
+  const NectereApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'nectere',
+      theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
+      darkTheme: ThemeData(colorSchemeSeed: Colors.teal, brightness: Brightness.dark, useMaterial3: true),
+      home: const Home(),
+    );
+  }
+}
+
+/// What this browser keeps: its sign-in token and its device key. Browser storage is per origin.
+/// The device secret is stored readable for now; see PLAN.md for moving it to a non-extractable key.
+class Saved {
+  static String? get token => web.window.localStorage.getItem('nectere.token');
+  static set token(String? v) =>
+      v == null ? web.window.localStorage.removeItem('nectere.token') : web.window.localStorage.setItem('nectere.token', v);
+
+  static ({String id, String secret})? get device {
+    final raw = web.window.localStorage.getItem('nectere.device');
+    if (raw == null) return null;
+    final m = jsonDecode(raw) as Map<String, dynamic>;
+    return (id: m['id'] as String, secret: m['secret'] as String);
+  }
+
+  static set device(({String id, String secret})? d) => d == null
+      ? web.window.localStorage.removeItem('nectere.device')
+      : web.window.localStorage.setItem('nectere.device', jsonEncode({'id': d.id, 'secret': d.secret}));
+}
+
+class Home extends StatefulWidget {
+  const Home({super.key});
+
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> {
+  final api = Api(Uri.base.removeFragment().replace(path: '/', query: ''), token: Saved.token);
+  DeviceLogin? login;
+  String? who;
+  List<Device> devices = [];
+  String? error;
+  Timer? timer;
+  Map<String, dynamic>? handover; // the opened handover, once this browser is approved
+
+  @override
+  void initState() {
+    super.initState();
+    if (api.token != null) _startRefreshing();
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  void _startRefreshing() {
+    _refresh();
+    timer?.cancel();
+    timer = Timer.periodic(const Duration(seconds: 3), (_) => _refresh());
+  }
+
+  Future<void> _guard(Future<void> Function() f) async {
+    try {
+      await f();
+      if (mounted && error != null) setState(() => error = null);
+    } on ApiError catch (e) {
+      if (e.status == 401) {
+        Saved.token = null;
+        api.token = null;
+        timer?.cancel();
+        setState(() => error = 'Signed out: the server no longer knows this sign-in.');
+        return;
+      }
+      setState(() => error = '$e');
+    } catch (e) {
+      setState(() => error = '$e');
+    }
+  }
+
+  Future<void> _refresh() => _guard(() async {
+        final w = await api.whoami();
+        final list = await api.devices();
+        setState(() {
+          who = (w['email'] ?? w['user_id'] ?? '') as String;
+          devices = list;
+        });
+        _checkHandover();
+      });
+
+  // Sign-in: the OAuth device flow, same as the CLIs. The approval page opens in a new tab.
+  Future<void> _signIn() => _guard(() async {
+        final l = await api.startLogin();
+        setState(() => login = l);
+        web.window.open(l.verificationUri, '_blank');
+        while (mounted && login == l) {
+          await Future.delayed(Duration(seconds: l.interval));
+          final token = await api.pollLogin(l);
+          if (token != null) {
+            Saved.token = token;
+            api.token = token;
+            setState(() => login = null);
+            _startRefreshing();
+            return;
+          }
+        }
+      });
+
+  void _signOut() {
+    timer?.cancel();
+    Saved.token = null;
+    setState(() {
+      api.token = null;
+      who = null;
+      devices = [];
+    });
+  }
+
+  Future<void> _pair(String name) => _guard(() async {
+        final keys = crypto.generateDevice();
+        final d = await api.registerDevice(name, keys.encryptionKey, keys.signingKey);
+        Saved.device = (id: d.id, secret: keys.secret);
+        await _refresh();
+      });
+
+  void _forget() {
+    Saved.device = null;
+    setState(() => handover = null);
+  }
+
+  Device? get _mine {
+    final saved = Saved.device;
+    if (saved == null) return null;
+    for (final d in devices) {
+      if (d.id == saved.id) return d;
+    }
+    return null;
+  }
+
+  void _checkHandover() {
+    final saved = Saved.device;
+    final me = _mine;
+    if (saved == null || me == null || handover != null) return;
+    final sealed = me.raw['handover'] as String?;
+    final approverId = me.raw['approvedBy'] as String?;
+    if (me.state != 'trusted' || sealed == null || approverId == null) return;
+    final approver = devices.where((d) => d.id == approverId).firstOrNull;
+    if (approver == null || approver.signingKey == null) return;
+    try {
+      final h = crypto.openHandover(
+        secret: saved.secret,
+        deviceId: me.id,
+        approverId: approverId,
+        sealed: sealed,
+        approverEncryptionKey: approver.encryptionKey,
+        approverSigningKey: approver.signingKey!,
+      );
+      setState(() => handover = h);
+    } catch (e) {
+      setState(() => error = 'Could not open the handover: $e');
+    }
+  }
+
+  Future<void> _approve(Device target) async {
+    final saved = Saved.device!;
+    final code = crypto.deviceCode(target.encryptionKey, target.signingKey);
+    final myCode = crypto.deviceFromSecret(saved.secret).code;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Approve “${target.name}”?'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Only approve if the new device shows this code:'),
+          const SizedBox(height: 8),
+          _Code(code),
+          const SizedBox(height: 16),
+          const Text('Then confirm this browser’s code on the new device:'),
+          const SizedBox(height: 8),
+          _Code(myCode),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Codes match — approve')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _guard(() async {
+      final holders = [
+        for (final d in devices.where((d) => d.state == 'trusted'))
+          {'id': d.id, 'encryptionKey': d.encryptionKey, 'signingKey': d.signingKey},
+      ];
+      final out = crypto.approveDevice(
+        secret: saved.secret,
+        approverId: saved.id,
+        deviceId: target.id,
+        encryptionKey: target.encryptionKey,
+        signingKey: target.signingKey ?? '',
+        holders: holders,
+      );
+      await api.approveDevice(target.id, saved.id, out['signature'] as String, out['handover'] as String);
+      await _refresh();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final signedIn = api.token != null;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('nectere'),
+        actions: [
+          if (who != null) Padding(padding: const EdgeInsets.only(right: 8), child: Center(child: Text(who!))),
+          if (signedIn) TextButton(onPressed: _signOut, child: const Text('Sign out')),
+        ],
+      ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: ListView(padding: const EdgeInsets.all(16), children: [
+            Text('Server: ${api.base.origin}', style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 12),
+            if (error != null)
+              Card(
+                color: Theme.of(context).colorScheme.errorContainer,
+                child: Padding(padding: const EdgeInsets.all(12), child: Text(error!)),
+              ),
+            if (!signedIn) _signInCard(context) else ...[_thisBrowserCard(context), _devicesCard(context)],
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _signInCard(BuildContext context) {
+    final l = login;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Sign in', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 8),
+          if (l == null) ...[
+            const Text('Signs in with the same device flow the CLIs use. An approval page opens in a new tab.'),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: _signIn, child: const Text('Sign in')),
+          ] else ...[
+            const Text('Approve this sign-in in the tab that opened, with code:'),
+            const SizedBox(height: 8),
+            _Code(l.userCode),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: () => web.window.open(l.verificationUri, '_blank'),
+              child: const Text('Open the approval page again'),
+            ),
+            const LinearProgressIndicator(),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  Widget _thisBrowserCard(BuildContext context) {
+    final saved = Saved.device;
+    final me = _mine;
+    final t = Theme.of(context).textTheme;
+    final List<Widget> body;
+    if (saved == null) {
+      final name = TextEditingController(text: 'Web browser');
+      body = [
+        const Text('This browser is not a device yet. Pair it to hold keys and approve other devices.'),
+        const SizedBox(height: 8),
+        TextField(controller: name, decoration: const InputDecoration(labelText: 'Device name')),
+        const SizedBox(height: 12),
+        FilledButton(onPressed: () => _pair(name.text.trim().isEmpty ? 'Web browser' : name.text.trim()), child: const Text('Pair this browser')),
+      ];
+    } else if (me == null) {
+      body = [
+        Text('This browser was device ${saved.id}, which the server no longer lists (it may have restarted).'),
+        const SizedBox(height: 12),
+        OutlinedButton(onPressed: _forget, child: const Text('Forget it and pair again')),
+      ];
+    } else {
+      final code = crypto.deviceFromSecret(saved.secret).code;
+      final h = handover;
+      final approver = devices.where((d) => d.id == me.raw['approvedBy']).firstOrNull;
+      body = [
+        Row(children: [Expanded(child: Text(me.name, style: t.titleMedium)), _StateChip(me.state)]),
+        Text(me.id, style: t.bodySmall),
+        const SizedBox(height: 8),
+        const Text('This browser’s code:'),
+        _Code(code),
+        if (me.state == 'pending') ...[
+          const SizedBox(height: 8),
+          const Text('Waiting for a trusted device to approve this browser. Check that it shows the code above.'),
+        ],
+        if (h != null) ...[
+          const SizedBox(height: 12),
+          Text(
+            h['signedByApprover'] == true
+                ? 'Approved by ${approver?.name ?? me.raw['approvedBy']}. Confirm it shows this code:'
+                : 'Warning: the handover was not signed by the approving device.',
+          ),
+          _Code(h['approverCode'] as String),
+        ],
+      ];
+    }
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('This browser', style: t.titleLarge),
+          const SizedBox(height: 8),
+          ...body,
+        ]),
+      ),
+    );
+  }
+
+  Widget _devicesCard(BuildContext context) {
+    final mine = _mine;
+    final canApprove = mine?.state == 'trusted';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Text('Devices', style: Theme.of(context).textTheme.titleLarge)),
+            IconButton(onPressed: _refresh, icon: const Icon(Icons.refresh), tooltip: 'Refresh'),
+          ]),
+          if (devices.isEmpty) const Text('No devices yet. The first device to pair is trusted automatically.'),
+          for (final d in devices)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(d.id == mine?.id ? '${d.name} (this browser)' : d.name),
+              subtitle: Text('${crypto.deviceCode(d.encryptionKey, d.signingKey)}\n${d.id}'),
+              isThreeLine: true,
+              trailing: d.state == 'pending' && canApprove && d.id != mine?.id
+                  ? FilledButton(onPressed: () => _approve(d), child: const Text('Approve'))
+                  : _StateChip(d.state),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _Code extends StatelessWidget {
+  const _Code(this.code);
+  final String code;
+
+  @override
+  Widget build(BuildContext context) => SelectableText(
+        code,
+        style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontFamily: 'monospace', letterSpacing: 2),
+      );
+}
+
+class _StateChip extends StatelessWidget {
+  const _StateChip(this.state);
+  final String state;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    final color = switch (state) { 'trusted' => c.primaryContainer, 'pending' => c.tertiaryContainer, _ => c.errorContainer };
+    return Chip(label: Text(state), backgroundColor: color, visualDensity: VisualDensity.compact);
+  }
+}

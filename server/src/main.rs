@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use tower_http::services::{ServeDir, ServeFile};
 
 const USER_CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -72,12 +73,32 @@ async fn main() {
         .route("/v1/devices/:id/approve", post(approve_device))
         .route("/device", get(device_page))
         .route("/device/approve", post(approve))
-        .fallback(not_found)
+        .route("/v1/*rest", axum::routing::any(not_found));
+    // The web app (app/, built with Flutter) is served at `/` when its build is present.
+    let router = match web_dir() {
+        Some(dir) => {
+            println!("serving the web app from {}", dir.display());
+            let index = dir.join("index.html");
+            router.fallback_service(ServeDir::new(&dir).not_found_service(ServeFile::new(index)))
+        }
+        None => router.fallback(not_found),
+    };
+    let router = router
         .layer(axum::middleware::from_fn(log_request))
         .with_state(app);
     println!("nectere-server listening on {addr}, public {base}");
     let listener = tokio::net::TcpListener::bind(&addr).await.expect("bind");
     axum::serve(listener, router).await.expect("serve");
+}
+
+/// Where the built web app lives: `NECTERE_WEB_DIR`, else `web/` next to the binary (release
+/// archives), else `app/build/web` (a source checkout).
+fn web_dir() -> Option<std::path::PathBuf> {
+    let candidates = std::env::var_os("NECTERE_WEB_DIR").map(Into::into).into_iter().chain(
+        std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("web"))),
+    );
+    let candidates = candidates.chain(std::iter::once(std::path::PathBuf::from("app/build/web")));
+    candidates.into_iter().find(|d| d.join("index.html").is_file())
 }
 
 fn user_code() -> String {
@@ -259,7 +280,7 @@ async fn approve(State(app): State<App>, Form(f): Form<ApproveForm>) -> Html<Str
     if let Some(p) = s.logins.get_mut(&device_code) {
         p.token = Some(token);
     }
-    Html("<p>Approved. Return to your terminal.</p>".into())
+    Html("<p>Approved. You can close this tab and return to your terminal or the nectere web app.</p>".into())
 }
 
 /// Logs every request so we can see what a client calls during login.
