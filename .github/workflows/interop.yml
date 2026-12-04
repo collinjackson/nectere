@@ -1,0 +1,90 @@
+name: interop
+
+# Proves the official `nexus` CLI logs into and queries our open server.
+# The CLI is published only for linux-arm64, so we run it under QEMU on the x86_64 runner.
+# (Once this repo is public, `runs-on: ubuntu-24.04-arm` would run it natively instead.)
+
+on:
+  push:
+    branches: [main]
+    paths: ["server/**", "client/**", "crypto/**", "Cargo.toml", "Cargo.lock", ".github/workflows/interop.yml"]
+  pull_request:
+    paths: ["server/**", "client/**", "crypto/**", "Cargo.toml", "Cargo.lock", ".github/workflows/interop.yml"]
+concurrency:
+  group: interop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nexus-cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PORT: "8799"
+      NEXUS_CLI_URL: "https://downloads.nexus.inc/cli/stable/0.45.0/nexus-linux-arm64"
+      NEXUS_CLI_SHA256: "573cc7750182b33c535daf1df6395ccc46d5b9baa1da1744c6c4876f4368227b"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build nectere-server + nectere
+        run: cargo build -p nectere-server -p nectere-client
+
+      - name: Register QEMU binfmt (run the arm64 nexus CLI transparently on x86_64)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Download + verify the nexus CLI (0.45.0, linux-arm64)
+        run: |
+          curl -fsSL "$NEXUS_CLI_URL" -o nexus
+          echo "$NEXUS_CLI_SHA256  nexus" | sha256sum -c -
+          chmod +x nexus
+          ./nexus --version
+
+      - name: Start nectere-server
+        run: |
+          BIND=127.0.0.1 PORT=$PORT PUBLIC_URL=http://127.0.0.1:$PORT NECTERE_AUTO_APPROVE=1 \
+            ./target/debug/nectere-server > server.log 2>&1 &
+          for i in $(seq 1 40); do curl -sf "http://127.0.0.1:$PORT/device" >/dev/null && break; sleep 0.3; done
+
+      - name: The nexus CLI signs in against our server
+        run: |
+          out=$(./nexus auth login --url "http://127.0.0.1:$PORT" 2>&1); echo "$out"
+          echo "$out" | grep -q "Signed in" || { echo "::error::login did not succeed"; exit 1; }
+
+      - name: The nexus CLI lists devices (fresh = none yet)
+        run: |
+          out=$(./nexus devices list 2>&1); echo "$out"
+          echo "$out" | grep -qi "No devices yet" || { echo "::error::devices list unexpected"; exit 1; }
+
+      - name: nectere pairs first (trusted) and will act as the approver
+        run: |
+          export NEXUS_URL="http://127.0.0.1:$PORT"
+          ./target/debug/nectere login
+          out=$(./target/debug/nectere devices pair); echo "$out"
+          echo "$out" | grep -q "(trusted)" || { echo "::error::nectere did not pair as trusted"; exit 1; }
+          echo "ACODE=$(echo "$out" | sed -n 's/.*code \([A-Z2-7 ]*\)$/\1/p')" >> "$GITHUB_ENV"
+
+      - name: The nexus CLI pairs a second device, approved by nectere (Approvals handover)
+        run: |
+          export NEXUS_URL="http://127.0.0.1:$PORT"
+          ./nexus devices pair --approver-code "$ACODE" > nexus-pair.out 2>&1 &
+          PAIR=$!
+          for i in $(seq 1 60); do
+            BID=$(./target/debug/nectere devices list | awk '$2=="pending"{print $1}' | head -1)
+            [ -n "$BID" ] && break; sleep 1
+          done
+          [ -n "$BID" ] || { echo "::error::no pending device appeared"; cat nexus-pair.out; exit 1; }
+          ./target/debug/nectere devices approve "$BID"
+          wait $PAIR || true
+          cat nexus-pair.out
+          grep -q "Approved. This computer is a trusted device" nexus-pair.out || { echo "::error::nexus CLI was not approved"; exit 1; }
+          grep -q "is confirmed on this computer" nexus-pair.out || { echo "::error::nexus CLI did not confirm the approver"; exit 1; }
+
+      - name: Directory shows both devices trusted
+        run: |
+          out=$(NEXUS_URL="http://127.0.0.1:$PORT" ./target/debug/nectere devices list); echo "$out"
+          [ "$(echo "$out" | grep -c ' trusted ')" -eq 2 ] || { echo "::error::expected 2 trusted devices"; exit 1; }
+
+      - name: Server request log
+        if: always()
+        run: cat server.log || true

@@ -1,0 +1,21 @@
+[package]
+name = "nectere-server"
+version = "0.2.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Open gateway speaking the Nexus wire protocol (Nexus-compatible clients can point --url here)"
+publish = false
+
+[dependencies]
+axum = "0.7.9"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+rand = "0.8"
+humantime = "2"
+nectere-crypto = { path = "../crypto" }
+base64 = "=0.23.1"
+
+[dev-dependencies]
+nectere-client = { path = "../client" }

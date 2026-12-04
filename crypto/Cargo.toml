@@ -1,0 +1,22 @@
+[package]
+name = "nectere-crypto"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+description = "Open client crypto for the Nexus wire protocol (vendored MIT e2e)"
+publish = false
+
+[dependencies]
+aes-gcm = { version = "=0.11.1", features = ["zeroize"] }
+base64 = "=0.23.1"
+curve25519-dalek = { version = "=5.1.0", default-features = false, features = ["precomputed-tables"] }
+getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+hpke = { version = "=0.14.1", default-features = false, features = ["alloc", "x25519", "aes"] }
+ring = "=0.17.14"
+zeroize = "=1.9.1"
+uuid = { version = "=1.28.0", features = ["v4"] }
+
+[dev-dependencies]
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -1,0 +1,360 @@
+//! `nectere-server` — an open gateway that speaks the Nexus wire protocol, so Nexus-compatible clients
+//! (including `nectere`) can point `--url`/`NEXUS_URL` here and sign in.
+//!
+//! Implemented: OAuth 2.0 device-flow sign-in with a local approval page, `whoami`, the device
+//! directory with Approvals trust (register, signature-verified approve), and `/v1/modules`.
+//! Session sync comes next. State is in memory.
+//!
+//! Run: `PORT=8799 cargo run -p nectere-server`. Then `NEXUS_URL=http://127.0.0.1:8799 nectere login`.
+
+use axum::{
+    extract::{Form, Path, Query, Request, State},
+    http::{HeaderMap, StatusCode},
+    middleware::Next,
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use rand::Rng;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+const USER_CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+#[derive(Clone)]
+struct App {
+    base: String,
+    /// Dev mode (`NECTERE_AUTO_APPROVE`): approve a login the moment it starts, for unattended tests.
+    auto_approve: bool,
+    inner: Arc<Mutex<Store>>,
+}
+
+#[derive(Default)]
+struct Store {
+    /// device_code -> pending login
+    logins: HashMap<String, Pending>,
+    /// user_code -> device_code
+    by_user: HashMap<String, String>,
+    /// access tokens we have minted
+    tokens: HashSet<String>,
+    /// registered devices (stored as the wire `Device` objects)
+    devices: Vec<Value>,
+}
+
+struct Pending {
+    token: Option<String>,
+}
+
+#[tokio::main]
+async fn main() {
+    let port = std::env::var("PORT").unwrap_or_else(|_| "8799".into());
+    let bind = std::env::var("BIND").unwrap_or_else(|_| "127.0.0.1".into());
+    let addr = format!("{bind}:{port}");
+    // What the user opens in a browser (may differ from the API host a container reaches us on).
+    let base = std::env::var("PUBLIC_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}"));
+    let auto_approve = matches!(
+        std::env::var("NECTERE_AUTO_APPROVE").as_deref(),
+        Ok("1" | "true" | "yes")
+    );
+    let app = App {
+        base: base.clone(),
+        auto_approve,
+        inner: Arc::new(Mutex::new(Store::default())),
+    };
+    let router = Router::new()
+        .route("/v1/auth/device", post(start_device))
+        .route("/v1/auth/token", post(poll_token))
+        .route("/v1/auth/whoami", get(whoami))
+        .route("/v1/modules", get(modules))
+        .route("/v1/devices", get(list_devices).post(register_device))
+        .route("/v1/devices/:id/approve", post(approve_device))
+        .route("/device", get(device_page))
+        .route("/device/approve", post(approve))
+        .fallback(not_found)
+        .layer(axum::middleware::from_fn(log_request))
+        .with_state(app);
+    println!("nectere-server listening on {addr}, public {base}");
+    let listener = tokio::net::TcpListener::bind(&addr).await.expect("bind");
+    axum::serve(listener, router).await.expect("serve");
+}
+
+fn user_code() -> String {
+    let mut rng = rand::thread_rng();
+    (0..8)
+        .map(|_| USER_CODE_ALPHABET[rng.gen_range(0..USER_CODE_ALPHABET.len())] as char)
+        .collect()
+}
+
+/// `POST /v1/auth/device` — start the device flow.
+async fn start_device(State(app): State<App>) -> Json<Value> {
+    let device_code = uuid::Uuid::new_v4().simple().to_string();
+    let uc = user_code();
+    {
+        let mut s = app.inner.lock().unwrap();
+        let token = if app.auto_approve {
+            let t = uuid::Uuid::new_v4().simple().to_string();
+            s.tokens.insert(t.clone());
+            Some(t)
+        } else {
+            None
+        };
+        s.logins.insert(device_code.clone(), Pending { token });
+        s.by_user.insert(uc.clone(), device_code.clone());
+    }
+    Json(json!({
+        "device_code": device_code,
+        "user_code": uc,
+        "verification_uri": format!("{}/device", app.base),
+        "verification_uri_complete": format!("{}/device?code={}", app.base, uc),
+        "expires_in": 900,
+        "interval": 2
+    }))
+}
+
+#[derive(Deserialize)]
+struct TokenReq {
+    device_code: String,
+    #[allow(dead_code)]
+    grant_type: Option<String>,
+}
+
+/// `POST /v1/auth/token` — poll; returns the token once approved.
+async fn poll_token(State(app): State<App>, Json(req): Json<TokenReq>) -> Response {
+    let s = app.inner.lock().unwrap();
+    match s.logins.get(&req.device_code) {
+        None => api_error(StatusCode::BAD_REQUEST, "expired_token", "unknown or expired device code"),
+        Some(p) => match &p.token {
+            None => api_error(StatusCode::BAD_REQUEST, "authorization_pending", "authorization pending"),
+            Some(tok) => Json(json!({
+                "access_token": tok,
+                "token_type": "Bearer",
+                "expires_at": null,
+                "tenant": { "slug": "local", "id": "local" },
+                "user": { "id": "local-user", "email": "you@localhost" },
+                "role": "owner",
+                "ui_url": app.base,
+            }))
+            .into_response(),
+        },
+    }
+}
+
+/// Nexus's error body: `{ "error": { "type", "message", "code" } }`; the client branches on `code`.
+fn api_error(status: StatusCode, code: &str, message: &str) -> Response {
+    let etype = match status.as_u16() {
+        401 => "authentication_error",
+        403 => "permission_error",
+        404 => "not_found",
+        429 => "rate_limit_error",
+        s if s >= 500 => "server_error",
+        _ => "invalid_request_error",
+    };
+    (
+        status,
+        Json(json!({ "error": { "type": etype, "message": message, "code": code } })),
+    )
+        .into_response()
+}
+
+/// `GET /v1/auth/whoami` — any token this server minted is accepted.
+async fn whoami(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse {
+    let tok = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    let ok = matches!(tok, Some(t) if app.inner.lock().unwrap().tokens.contains(t));
+    if !ok {
+        return api_error(StatusCode::UNAUTHORIZED, "unauthenticated", "missing or invalid token");
+    }
+    Json(json!({
+        "kind": "person",
+        "tenantId": "local",
+        "userId": "local-user",
+        "email": "you@localhost",
+    }))
+    .into_response()
+}
+
+/// `GET /v1/modules` — the products this gateway publishes (`nexus status`). None yet.
+async fn modules(State(app): State<App>, headers: HeaderMap) -> Response {
+    if !authed(&app, &headers) {
+        return unauthenticated();
+    }
+    Json(json!({ "modules": [], "unavailable": [] })).into_response()
+}
+
+/// `GET /v1/devices` — the directory. `trust` is always `"approvals"`: a new device is trusted only once an
+/// already-trusted device approves it, never on the server's say-so.
+async fn list_devices(State(app): State<App>, headers: HeaderMap) -> Response {
+    if !authed(&app, &headers) {
+        return unauthenticated();
+    }
+    let s = app.inner.lock().unwrap();
+    Json(json!({ "devices": s.devices, "trust": "approvals" })).into_response()
+}
+
+/// `POST /v1/devices` — register a device (`nexus devices pair`). The first device bootstraps as
+/// `trusted`; later devices start `pending` and need an Approvals handover from a trusted device.
+async fn register_device(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authed(&app, &headers) {
+        return unauthenticated();
+    }
+    let now = humantime::format_rfc3339_seconds(std::time::SystemTime::now()).to_string();
+    let id = format!("dev_{}", uuid::Uuid::new_v4().simple());
+    let mut s = app.inner.lock().unwrap();
+    let first = s.devices.is_empty();
+    let device = json!({
+        "id": id,
+        "name": body.get("name").and_then(Value::as_str).unwrap_or("device"),
+        "kind": body.get("kind").and_then(Value::as_str).unwrap_or("device"),
+        "encryptionKey": body.get("encryptionKey").cloned().unwrap_or(Value::Null),
+        "signingKey": body.get("signingKey").cloned().unwrap_or(Value::Null),
+        "state": if first { "trusted" } else { "pending" },
+        "approvedBy": Value::Null,
+        "approvalSignature": Value::Null,
+        "createdAt": now.clone(),
+        "approvedAt": if first { json!(now) } else { Value::Null },
+        "revokedAt": Value::Null,
+        "handover": Value::Null,
+    });
+    s.devices.push(device.clone());
+    Json(device).into_response()
+}
+
+#[derive(Deserialize)]
+struct CodeQuery {
+    code: Option<String>,
+}
+
+/// `GET /device` — the approval page.
+async fn device_page(Query(q): Query<CodeQuery>) -> Html<String> {
+    let code = q.code.unwrap_or_default();
+    Html(format!(
+        "<!doctype html><meta charset=utf-8><title>Approve device</title>\
+         <body style='font-family:system-ui;max-width:28rem;margin:4rem auto'>\
+         <h2>Approve this device?</h2>\
+         <form method=post action='/device/approve'>\
+         <p>Code: <input name=user_code value='{code}' style='font-size:1.2rem'></p>\
+         <button style='font-size:1.1rem;padding:.5rem 1rem'>Approve</button>\
+         </form></body>"
+    ))
+}
+
+#[derive(Deserialize)]
+struct ApproveForm {
+    user_code: String,
+}
+
+/// `POST /device/approve` — mark the login approved and mint a token.
+async fn approve(State(app): State<App>, Form(f): Form<ApproveForm>) -> Html<String> {
+    let code = f.user_code.trim().to_uppercase();
+    let mut s = app.inner.lock().unwrap();
+    let Some(device_code) = s.by_user.get(&code).cloned() else {
+        return Html("<p>Unknown code.</p>".into());
+    };
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    s.tokens.insert(token.clone());
+    if let Some(p) = s.logins.get_mut(&device_code) {
+        p.token = Some(token);
+    }
+    Html("<p>Approved. Return to your terminal.</p>".into())
+}
+
+/// Logs every request so we can see what a client calls during login.
+async fn log_request(req: Request, next: Next) -> Response {
+    let method = req.method().clone();
+    let uri = req.uri().clone();
+    eprintln!("--> {method} {uri}");
+    let resp = next.run(req).await;
+    eprintln!("<-- {} {method} {uri}", resp.status());
+    resp
+}
+
+/// 404 that names the path, so unimplemented endpoints a client needs show up in the log.
+async fn not_found(uri: axum::http::Uri) -> Response {
+    api_error(StatusCode::NOT_FOUND, "not_found", &format!("not implemented: {}", uri.path()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApproveReq {
+    approver_device_id: String,
+    signature: String,
+    handover: Option<String>,
+}
+
+fn key32(text: Option<&str>) -> Option<[u8; 32]> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(text?).ok()?;
+    bytes.try_into().ok()
+}
+
+/// `POST /v1/devices/{id}/approve` — Approvals trust. A *trusted* device vouches for a pending one by
+/// signing `nexus-device-approval:v1:{id}:{encryptionKey}:{signingKey}`. The server checks that
+/// signature against the approver's key before it trusts anyone; it can't approve on its own.
+async fn approve_device(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<ApproveReq>,
+) -> Response {
+    use base64::Engine;
+    if !authed(&app, &headers) {
+        return unauthenticated();
+    }
+    let mut s = app.inner.lock().unwrap();
+    let find = |s: &Store, id: &str| s.devices.iter().position(|d| d["id"] == id);
+    let Some(ai) = find(&s, &req.approver_device_id) else {
+        return api_error(StatusCode::NOT_FOUND, "approver_not_found", "no such approver device");
+    };
+    let Some(di) = find(&s, &id) else {
+        return api_error(StatusCode::NOT_FOUND, "device_not_found", "no such device");
+    };
+    let approver = &s.devices[ai];
+    if approver["state"] != "trusted" {
+        return api_error(StatusCode::FORBIDDEN, "approver_not_trusted", "only a trusted device can approve");
+    }
+    let device = &s.devices[di];
+    if device["state"] != "pending" {
+        return api_error(StatusCode::CONFLICT, "not_pending", "the device is not waiting for approval");
+    }
+    let (Some(approver_key), Some(enc), Some(sign)) = (
+        key32(approver["signingKey"].as_str()),
+        key32(device["encryptionKey"].as_str()),
+        key32(device["signingKey"].as_str()),
+    ) else {
+        return api_error(StatusCode::BAD_REQUEST, "bad_key", "a key is missing or malformed");
+    };
+    let Ok(message) = nectere_crypto::e2e::approval_message(&id, &enc, &sign) else {
+        return api_error(StatusCode::BAD_REQUEST, "bad_device_id", "device id cannot be signed");
+    };
+    let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(&req.signature)
+        .unwrap_or_default();
+    if !nectere_crypto::e2e::verify(&approver_key, &message, &signature) {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_signature", "the approval signature does not verify");
+    }
+    let now = humantime::format_rfc3339_seconds(std::time::SystemTime::now()).to_string();
+    let d = &mut s.devices[di];
+    d["state"] = json!("trusted");
+    d["approvedBy"] = json!(req.approver_device_id);
+    d["approvalSignature"] = json!(req.signature);
+    d["approvedAt"] = json!(now);
+    d["handover"] = req.handover.map(Value::from).unwrap_or(Value::Null);
+    Json(d.clone()).into_response()
+}
+
+/// Whether the request carries a token this server minted.
+fn authed(app: &App, headers: &HeaderMap) -> bool {
+    headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .is_some_and(|t| app.inner.lock().unwrap().tokens.contains(t))
+}
+
+fn unauthenticated() -> Response {
+    api_error(StatusCode::UNAUTHORIZED, "unauthenticated", "missing or invalid token")
+}

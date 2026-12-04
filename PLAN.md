@@ -1,0 +1,64 @@
+# Plan
+
+Roadmap for nectere. Checked = done and verified.
+
+## Goals
+
+- A self-hostable gateway that Nexus-compatible clients (the `nexus` CLI and desktop app accept
+  `--url`) can use instead of a hosted service.
+- Our own client and, later, a phone app that can point at any compatible server.
+- Test against a local server — no hosted account needed.
+
+## Principles
+
+- Build from the public [nexus-xyz/nexus](https://github.com/nexus-xyz/nexus) sources (MIT) — its
+  `openapi.json` contract and code — plus observed wire behavior. Nothing from private sources.
+- Reuse the vendored `e2e` crypto rather than reimplementing it.
+- Every client can choose its server.
+- Open source from day one under a codename; we may rename later.
+
+## Milestone 1 — crypto
+- [x] Vendor `nexus-client::e2e` verbatim (MIT) into `crypto/`
+- [x] Builds standalone; passes all 27 tests, including vector conformance
+
+## Milestone 2 — server (`nectere-server`)
+- [x] Device-flow sign-in: `POST /v1/auth/device`, `POST /v1/auth/token`, approval page, `whoami`
+- [x] `nexus` CLI 0.45.0 signs in
+- [x] `nectere` signs in (interactive and auto-approve)
+- [x] `GET /v1/devices` (`trust: "approvals"`), `GET /v1/modules`
+- [x] `POST /v1/devices` — `nexus devices pair` / `nectere devices pair`; the first device is trusted
+- [x] **Approvals handover**: a second device registers `pending`; a trusted device approves it; the
+      server verifies the approver's Ed25519 signature; the `nexus` CLI opens the sealed handover and
+      confirms the approver's code
+- [x] Bearer token required on devices, approve, and modules endpoints
+- [ ] Authenticate the `/device` sign-in approval page (today anyone who can reach the server can
+      approve their own sign-in)
+- [ ] Real accounts (today everyone is `you@localhost`)
+- [ ] Persist state (today in memory)
+- [ ] Revoke a device (`nexus devices revoke`)
+- [ ] `GET /v1/agents/sessions`, session-sync events, control — enough to drive a session
+
+## Milestone 3 — CI, releases, docs
+- [x] Unit + integration tests (`server/tests/interop.rs`)
+- [x] `interop.yml`: the `nexus` CLI signs in, pairs, and is approved by `nectere`, under QEMU
+- [x] `release.yml`: `nectere` + `nectere-server` for linux-x64 + macOS-arm64; v0.1.0 released
+- [x] README as a self-hosting guide; CONTRIBUTING.md
+- [ ] linux-arm64 + macOS-x64 builds; signed macOS binaries
+
+## Milestone 4 — client (`nectere-client` + `nectere`)
+- [x] Device-flow sign-in, `whoami`, `NEXUS_URL`
+- [x] `devices list|pair|approve` with a vendored-crypto device key
+- [ ] Fetch and decrypt sealed session events
+
+## Milestone 5 — phone app
+- [x] Flutter toolchain installed
+- [ ] `flutter_rust_bridge` wrapper over `crypto/` + `client/`
+- [ ] Sign-in with a server field; device approval; session list; decrypted event view
+- [ ] Push notifications
+
+## Milestone 6 — driving sessions
+- [ ] Send a prompt / approve / stop; real-time updates (WebSocket)
+- [ ] Several sessions at once
+
+## Later
+- [ ] Remote access guide (TLS reverse proxy, Tailscale)

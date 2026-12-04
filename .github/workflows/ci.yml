@@ -1,0 +1,23 @@
+name: ci
+on:
+  push:
+    branches: [main]
+    paths: ["crypto/**", "client/**", "server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
+  pull_request:
+    paths: ["crypto/**", "client/**", "server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # crypto/src/e2e.rs is vendored verbatim (MIT) and not reformatted by us, so no fmt check.
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace

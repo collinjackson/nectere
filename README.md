@@ -1,0 +1,225 @@
+# nectere
+
+[![ci](https://github.com/collinjackson/nectere/actions/workflows/ci.yml/badge.svg)](https://github.com/collinjackson/nectere/actions/workflows/ci.yml)
+[![interop](https://github.com/collinjackson/nectere/actions/workflows/interop.yml/badge.svg)](https://github.com/collinjackson/nectere/actions/workflows/interop.yml)
+[![license: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+
+nectere is an open gateway server for the Nexus coding-agent protocol that you host yourself. The
+official [`nexus` CLI](https://github.com/nexus-xyz/nexus) can sign in to it instead of Nexus's
+hosted service, and it comes with a small CLI of its own, `nectere`.
+
+It is early software: sign-in, device pairing and approving further devices work today; session
+sync and control do not yet. Read [Current limitations](#current-limitations) before relying on it.
+
+Not affiliated with or endorsed by Nexus Laboratories. "Nexus" names the protocol nectere is
+compatible with.
+
+## Install
+
+Prebuilt binaries are attached to the
+[v0.2.0 release](https://github.com/collinjackson/nectere/releases/tag/v0.2.0) (a prerelease):
+
+| Platform | Archive |
+|---|---|
+| Linux x86_64 | `nectere-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS, Apple silicon | `nectere-aarch64-apple-darwin.tar.gz` |
+
+Each archive holds two binaries: `nectere-server` (the gateway) and `nectere` (the CLI).
+
+```sh
+# Linux x86_64; on an Apple silicon Mac, use nectere-aarch64-apple-darwin instead
+curl -LO https://github.com/collinjackson/nectere/releases/download/v0.2.0/nectere-x86_64-unknown-linux-gnu.tar.gz
+tar xzf nectere-x86_64-unknown-linux-gnu.tar.gz
+cd nectere-x86_64-unknown-linux-gnu
+```
+
+The binaries are not code-signed. If you download the macOS archive with a browser rather than
+`curl`, macOS may refuse to run them until you clear the quarantine flag:
+`xattr -d com.apple.quarantine nectere nectere-server`.
+
+There are no Windows, Linux arm64 or Intel Mac builds yet. On those platforms, build from source
+as described in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Run the server
+
+```sh
+./nectere-server
+```
+
+```
+nectere-server (Nexus-compatible login slice) listening on 127.0.0.1:8799, public http://127.0.0.1:8799
+```
+
+With no configuration the server listens on `127.0.0.1:8799`, so only programs on the same machine
+can reach it. It logs each request to stderr. Stop it with Ctrl-C; nothing is saved (see
+[Current limitations](#current-limitations)).
+
+## Sign in with the `nexus` CLI
+
+This uses Nexus's own CLI ([nexus-xyz/nexus](https://github.com/nexus-xyz/nexus)), which you
+install separately. Version 0.45.0 is tested against nectere in CI on every change.
+
+```sh
+nexus auth login --url http://127.0.0.1:8799
+```
+
+Sign-in is the OAuth device flow: the CLI prints a one-time code and a link to the server's
+`/device` page. Open the link in a browser, check the code, and click **Approve**. The CLI then
+reports that you are signed in.
+
+![The nexus CLI signing in to a nectere server](docs/images/interop.svg)
+
+Once signed in, `nexus devices list` shows the device directory and `nexus devices pair` registers
+this computer. See [Devices](#devices) before pairing: the order you pair in matters.
+
+## Sign in with the `nectere` CLI
+
+`nectere` is a small client for the same protocol. It reads the server address from the
+`NEXUS_URL` environment variable. **Always set it:** the default is Nexus's hosted API, not your
+server.
+
+```sh
+export NEXUS_URL=http://127.0.0.1:8799
+nectere login      # device-flow sign-in; saves the token
+nectere whoami     # show the signed-in identity
+```
+
+`nectere login` prints a link to the server's `/device` page and a code, then waits while you open
+the link and click **Approve**.
+
+![The nectere CLI signing in to a nectere server](docs/images/login.svg)
+
+The token is saved to `nectere/token.json` in your user config directory (`~/.config` on Linux,
+`~/Library/Application Support` on macOS), readable only by you.
+
+`nectere sessions` exists but returns an error against nectere-server, which has no sessions
+endpoint yet.
+
+## Devices
+
+A device is a computer with its own key pair, registered with the server. The server always
+reports the device trust mode as `approvals`: the first device registered on a server is trusted
+straight away, and every later one starts as pending until a trusted device approves it. The
+server checks the approver's Ed25519 signature before it marks the new device trusted; it cannot
+approve a device on its own.
+
+### Pair the first device with `nectere`
+
+For now only a `nectere` device can approve others. The `nexus` CLI has no approve command, and
+Nexus's own approvers (its web UI and desktop app) cannot be pointed at a custom server. So make
+the first, trusted device a `nectere` one:
+
+```sh
+nectere devices pair                  # optionally: --name "my laptop"
+```
+
+```
+registered dev_… (trusted) — code ONVZ T2A4 P7RJ PPDG
+```
+
+This generates the device's keys and registers the public halves. The private key stays on this
+computer, in `nectere/device.json` next to the token, readable only by you. Keep the code it
+prints: it identifies this device when it approves others.
+
+If you pair the `nexus` CLI first instead, it becomes the trusted device and nothing can approve a
+second one. Restart the server to start over.
+
+### Add a second device
+
+This works with the official `nexus` CLI as the second device, and is tested in CI.
+
+1. On the new computer, sign in and run `nexus devices pair`. It shows a code for the new device
+   and waits for approval.
+2. On the trusted `nectere` device, list the devices and find the pending one:
+
+   ```sh
+   nectere devices list
+   ```
+
+   ```
+   trust mode: approvals
+     dev_1f…  trusted  ONVZ T2A4 P7RJ PPDG  nectere CLI  (this computer)
+     dev_8c…  pending  K3QX 7MHD W2LA 5RTB  …
+   ```
+
+3. Check that the pending device's code matches the one `nexus devices pair` is showing, then
+   approve it by id:
+
+   ```sh
+   nectere devices approve dev_8c…
+   ```
+
+   This prints the approved device's code and this approver's code.
+4. Back on the new computer, the `nexus` CLI asks you to confirm the approver's code. Compare it
+   with the one `nectere` printed. You can also give it up front:
+   `nexus devices pair --approver-code "ONVZ T2A4 P7RJ PPDG"`.
+
+A second `nectere` device is added the same way: `nectere devices pair` on the new computer, then
+`nectere devices approve <id>` on a trusted one.
+
+A computer holds one `nectere` device at a time. To pair it again, for example after a server
+restart, delete `nectere/device.json` first.
+
+## Configuration
+
+The server is configured through environment variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `8799` | Port to listen on. |
+| `BIND` | `127.0.0.1` | Address to listen on. |
+| `PUBLIC_URL` | `http://127.0.0.1:<PORT>` | Base URL of the approval link shown to the person signing in. Set it to the address their browser uses to reach the server. |
+| `NECTERE_AUTO_APPROVE` | off | Development and testing only. Set to `1`, `true` or `yes` to approve every sign-in instantly, with no approval page. Never turn it on for a server anyone else can reach. |
+
+For example:
+
+```sh
+PORT=9000 PUBLIC_URL=http://127.0.0.1:9000 ./nectere-server
+```
+
+### Reaching the server from other machines
+
+The server speaks plain HTTP and has no TLS of its own. To use it from another machine:
+
+1. Set `BIND=0.0.0.0` so it accepts connections from outside the machine.
+2. Put it on a private network such as Tailscale, or behind a reverse proxy that terminates TLS.
+3. Set `PUBLIC_URL` to the address people will open, for example `https://nectere.example.com`.
+4. Point clients at that address with `nexus auth login --url <address>` or `NEXUS_URL=<address>`.
+
+Do not expose it to the public internet yet. The sign-in approval page does not ask who you are,
+so anyone who can reach the server can approve a sign-in for themselves. Only expose it to networks where
+you trust everyone on them.
+
+CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are not tested.
+
+## Current limitations
+
+- **Nothing is saved.** All state is held in memory. Restarting the server forgets every device
+  and sign-in, and clients have to sign in and pair again.
+- **No TLS.** See [Reaching the server from other machines](#reaching-the-server-from-other-machines).
+- **No accounts.** Everyone signs in as the same built-in user (`you@localhost`). The API needs a
+  token from a sign-in, but the `/device` page that approves sign-ins asks for no credentials, so
+  anyone who can reach the server can approve a sign-in for themselves.
+- **Only `nectere` devices can approve.** See [Devices](#devices).
+- **Not implemented yet:**
+  - session sync
+  - driving or controlling sessions
+  - product modules (`nexus status` shows none)
+  - a phone app
+
+[PLAN.md](PLAN.md) has the roadmap.
+
+## Contributing
+
+Building from source, the repository layout, tests and the release process are in
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+nectere is licensed under AGPL-3.0; see [LICENSE](LICENSE).
+
+Three files in `crypto/` (`src/e2e.rs`, `src/e2e/tests.rs` and `tests/e2e-vectors.json`) are
+copied unmodified from the public [nexus-xyz/nexus](https://github.com/nexus-xyz/nexus) repository
+(the end-to-end crypto,
+[`e2e.rs`](https://github.com/nexus-xyz/nexus/blob/main/crates/nexus-client/src/e2e.rs)) and remain
+under the MIT license; see [crypto/LICENSE-NEXUS-MIT](crypto/LICENSE-NEXUS-MIT).
