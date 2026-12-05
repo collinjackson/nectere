@@ -46,7 +46,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - run: (cd app && flutter analyze)
+      - run: (cd app && flutter analyze && flutter test)
       - run: ./tools/build_web.sh
 
       # The web app end to end in Chromium (e2e/tests/local.spec.ts): sign in, pair, invite, approve

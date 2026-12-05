@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'markdown.dart';
 import 'readable.dart';
 import 'crypto.dart' as crypto;
 
@@ -409,7 +410,7 @@ class _EventRow extends StatelessWidget {
       case 'user':
         return _bubble(context, e['text'] as String? ?? '', c.primaryContainer, Alignment.centerRight);
       case 'text':
-        return _bubble(context, e['text'] as String? ?? '', c.surfaceContainerHighest, Alignment.centerLeft);
+        return _bubble(context, e['text'] as String? ?? '', c.surfaceContainerHighest, Alignment.centerLeft, markdown: true);
       case 'thinking':
         return ExpansionTile(
           title: Text('Thinking', style: t.textTheme.bodySmall),
@@ -430,6 +431,11 @@ class _EventRow extends StatelessWidget {
       case 'turnEnd':
         final cost = e['costUsd'];
         return _note(context, 'turn ${e['status']}${cost is num && cost > 0 ? ' · \$${cost.toStringAsFixed(4)}' : ''}', c.outline);
+      case 'notice':
+        return _note(context, e['text'] as String? ?? 'notice', c.outline);
+      case 'error':
+        final detail = e['detail'];
+        return _note(context, '${e['text'] ?? 'error'}${detail is String && detail.isNotEmpty ? ': $detail' : ''}', c.error);
       case 'turnStart':
       case 'usage':
         return const SizedBox.shrink();
@@ -445,14 +451,14 @@ class _EventRow extends StatelessWidget {
     return s.length > 600 ? '${s.substring(0, 600)}…' : s;
   }
 
-  Widget _bubble(BuildContext context, String text, Color color, Alignment align) => Align(
+  Widget _bubble(BuildContext context, String text, Color color, Alignment align, {bool markdown = false}) => Align(
         alignment: align,
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 4),
           padding: const EdgeInsets.all(12),
           constraints: const BoxConstraints(maxWidth: 600),
           decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(12)),
-          child: ReadableText(text),
+          child: markdown ? MarkdownText(text) : ReadableText(text),
         ),
       );
 
