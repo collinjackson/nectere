@@ -91,3 +91,23 @@ List<Map<String, dynamic>> openEvents({
       secret.toJS, deviceId.toJS, threadId.toJS, jsonEncode(copies).toJS, jsonEncode(events).toJS);
   return (jsonDecode(out.toDart) as List).cast<Map<String, dynamic>>();
 }
+
+@JS('nectereCrypto.sealCommand')
+external JSString _sealCommand(JSString secret, JSString senderId, JSString runnerId, JSString runnerEncryptionKey,
+    JSString threadId, JSString actionJson, JSNumber expiresAt);
+
+/// A Code command for the computer running a session, sealed to it and signed by this device:
+/// the envelope for `POST /v1/threads/{id}/commands`.
+Map<String, dynamic> sealCommand({
+  required String secret,
+  required String senderId,
+  required String runnerId,
+  required String runnerEncryptionKey,
+  required String threadId,
+  required Map<String, dynamic> action,
+  required int expiresAt,
+}) {
+  final out = _sealCommand(secret.toJS, senderId.toJS, runnerId.toJS, runnerEncryptionKey.toJS, threadId.toJS,
+      jsonEncode(action).toJS, expiresAt.toJS);
+  return jsonDecode(out.toDart) as Map<String, dynamic>;
+}

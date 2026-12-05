@@ -12,9 +12,9 @@ hosted service. It comes with its own web app, served by the server itself, and 
 `nectere`.
 
 It is early software. Sign-in, device pairing, approving further devices, and end-to-end
-encrypted session sync work today: the `nexus` CLI's own two-device sync test passes against
-nectere in CI, and the web app decrypts and shows synced sessions live. Controlling sessions from
-the web app does not work yet. Read [Current limitations](#current-limitations) before relying on it.
+encrypted session sync and phone control work today: Nexus's own acceptance tests for sync and
+remote control pass against nectere in CI, and the web app shows synced sessions live and can send
+messages, approval answers and Stop to the computer running them. Read [Current limitations](#current-limitations) before relying on it.
 
 Not affiliated with or endorsed by Nexus Laboratories. "Nexus" names the protocol nectere is
 compatible with.
@@ -113,6 +113,15 @@ session's key was signed by a trusted device, unlocks it, and decrypts each even
 updating while the session runs.
 
 ![A nexus claude session, decrypted in the browser](docs/images/session.png)
+
+While the session runs on a computer that allows phone control, the session page can also **drive**
+it: send a message, answer the agent's tool approvals (**Allow**, **Allow for this session**,
+**Deny**), or **Stop** the turn. Each command is encrypted to that computer and signed by this
+browser; the server relays it and cannot read or forge it. To try it without a real agent,
+`cargo run -p nectere-server --example fake_runner` plays a computer running a session (see its
+header comment).
+
+![Answering an approval and sending a message from the web app](docs/images/control.jpg)
 
 The device crypto is the same vendored code the CLI uses, compiled to WebAssembly. The browser keeps
 its device key encrypted, with a key that WebCrypto will not export, and the server sends a strict
@@ -294,8 +303,7 @@ CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are
   key; the Content-Security-Policy is what keeps foreign scripts off that page. Use a browser
   profile you trust.
 - **Not implemented yet:**
-  - driving sessions from the web app (the server side of remote control is in place; the web app
-    does not send commands yet)
+  - waiting messages for a computer that is asleep (the web app sends only to a computer online)
   - product modules (`nexus status` shows none)
   - a phone app
 

@@ -138,4 +138,11 @@ class Api {
   Future<Map<String, dynamic>> createInvite() => _send('POST', '/nectere/v1/invites');
   Future<void> removeAccount(String id) => _call('DELETE', '/nectere/v1/accounts/$id');
   Future<void> setPassword(String password) => _call('PUT', '/nectere/v1/password', {'password': password});
+
+  // Phone control of a running session.
+  Future<Map<String, dynamic>> control(String thread) => _send('GET', '/v1/threads/$thread/control');
+  Future<Map<String, dynamic>> sendCommand(String thread, Map<String, dynamic> envelope) =>
+      _send('POST', '/v1/threads/$thread/commands', envelope);
+  Future<Map<String, dynamic>> commandState(String thread, String id) =>
+      _send('GET', '/v1/threads/$thread/commands/$id');
 }

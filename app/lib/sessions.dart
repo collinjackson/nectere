@@ -112,6 +112,14 @@ class _SessionPageState extends State<SessionPage> {
   Timer? timer;
   bool busy = false;
 
+  // Phone control: the session's lease, and what this page sent.
+  Map<String, dynamic>? control; // {runnerDeviceId, enabled, expiresAt, serverTime}
+  int controlFetchedAt = 0; // local ms when `control` arrived (to run on the server's clock)
+  final composer = TextEditingController();
+  String? lastCommandId;
+  String? lastCommandState;
+  String? controlNote;
+
   @override
   void initState() {
     super.initState();
@@ -122,10 +130,99 @@ class _SessionPageState extends State<SessionPage> {
   @override
   void dispose() {
     timer?.cancel();
+    composer.dispose();
     super.dispose();
   }
 
+  /// Now, by the server's clock (as Nexus's clients time a command's expiry).
+  int _serverNow() {
+    final c = control;
+    final local = DateTime.now().millisecondsSinceEpoch;
+    if (c == null || c['serverTime'] is! num) return local;
+    return (c['serverTime'] as num).toInt() + (local - controlFetchedAt);
+  }
+
+  bool get _controllable {
+    final c = control;
+    return c != null &&
+        c['enabled'] == true &&
+        c['runnerDeviceId'] is String &&
+        c['expiresAt'] is num &&
+        (c['expiresAt'] as num) > _serverNow();
+  }
+
+  Future<void> _pollControl() async {
+    try {
+      final c = await widget.api.control(widget.threadId);
+      controlFetchedAt = DateTime.now().millisecondsSinceEpoch;
+      String? state;
+      if (lastCommandId != null) {
+        final cmd = await widget.api.commandState(widget.threadId, lastCommandId!);
+        state = cmd['state'] as String?;
+      }
+      if (mounted) {
+        setState(() {
+          control = c;
+          if (state != null) lastCommandState = state;
+        });
+      }
+    } catch (_) {
+      // A thread with no lease, or an older server: the controls stay hidden.
+    }
+  }
+
+  /// Seals and sends a command to the computer running this session.
+  Future<void> _command(Map<String, dynamic> action) async {
+    final c = control;
+    if (!_controllable || c == null) return;
+    final runnerId = c['runnerDeviceId'] as String;
+    final runner = widget.devices.where((d) => d.id == runnerId && d.state == 'trusted').firstOrNull;
+    if (runner == null) {
+      setState(() => controlNote = 'The computer running this session is not one of your trusted devices.');
+      return;
+    }
+    try {
+      final envelope = crypto.sealCommand(
+        secret: widget.me.secret,
+        senderId: widget.me.id,
+        runnerId: runnerId,
+        runnerEncryptionKey: runner.encryptionKey,
+        threadId: widget.threadId,
+        action: action,
+        expiresAt: _serverNow() + 60000,
+      );
+      final sent = await widget.api.sendCommand(widget.threadId, envelope);
+      setState(() {
+        lastCommandId = envelope['id'] as String;
+        lastCommandState = (sent['state'] as String?) ?? 'queued';
+        controlNote = null;
+        if (action['kind'] == 'send') composer.clear();
+      });
+    } catch (e) {
+      setState(() => controlNote = 'Not sent: $e');
+    }
+  }
+
+  /// Approvals the agent is waiting on in the current turn (as Nexus's phone works them out).
+  List<Map<String, dynamic>> get _pendingApprovals {
+    final pending = <String, Map<String, dynamic>>{};
+    for (final r in rows) {
+      final e = r.event;
+      if (e == null) continue;
+      switch (e['kind']) {
+        case 'approval':
+          pending['${e['requestId']}'] = e;
+        case 'approvalResolved':
+          pending.remove('${e['requestId']}');
+        case 'turnEnd' || 'turnStart':
+          pending.clear();
+      }
+    }
+    return pending.values.toList();
+  }
+
   Future<void> _poll() async {
+    unawaited(_pollControl());
     if (busy) return;
     busy = true;
     try {
@@ -204,10 +301,74 @@ class _SessionPageState extends State<SessionPage> {
               child: Text('End-to-end encrypted. Opened in this browser.', style: Theme.of(context).textTheme.bodySmall),
             ),
             for (final r in rows) _EventRow(seq: r.seq, event: r.event, error: r.error),
+            if (_controllable)
+              for (final a in _pendingApprovals) _approvalCard(context, a),
+            const SizedBox(height: 12),
+            _controls(context),
           ]),
         ),
       ),
     );
+  }
+
+  Widget _approvalCard(BuildContext context, Map<String, dynamic> a) {
+    final id = '${a['requestId']}';
+    void answer(String decision) =>
+        _command({'kind': 'approve', 'requestId': id, 'decision': decision, 'message': null, 'answers': null});
+    return Card(
+      color: Theme.of(context).colorScheme.tertiaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('The agent asks to use ${a['tool']}', style: Theme.of(context).textTheme.titleSmall),
+          if (a['description'] is String) Text(a['description'] as String),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, children: [
+            FilledButton(onPressed: () => answer('allow'), child: const Text('Allow')),
+            OutlinedButton(onPressed: () => answer('allowSession'), child: const Text('Allow for this session')),
+            TextButton(onPressed: () => answer('deny'), child: const Text('Deny')),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  Widget _controls(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    if (!_controllable) {
+      return Text(
+        control == null
+            ? 'Remote control appears here while this session runs on a computer that allows it.'
+            : 'The computer running this session is offline, or has phone control turned off.',
+        style: t.bodySmall,
+      );
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Expanded(
+          child: TextField(
+            controller: composer,
+            minLines: 1,
+            maxLines: 6,
+            decoration: const InputDecoration(hintText: 'Message the agent', border: OutlineInputBorder()),
+          ),
+        ),
+        const SizedBox(width: 8),
+        IconButton.filled(
+          tooltip: 'Send',
+          icon: const Icon(Icons.send),
+          onPressed: () {
+            final text = composer.text.trim();
+            if (text.isNotEmpty) _command({'kind': 'send', 'text': text});
+          },
+        ),
+        const SizedBox(width: 4),
+        IconButton.outlined(tooltip: 'Stop', icon: const Icon(Icons.stop), onPressed: () => _command({'kind': 'stop'})),
+      ]),
+      if (lastCommandState != null)
+        Padding(padding: const EdgeInsets.only(top: 4), child: Text('Last command: $lastCommandState', style: t.bodySmall)),
+      if (controlNote != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(controlNote!)),
+    ]);
   }
 }
 

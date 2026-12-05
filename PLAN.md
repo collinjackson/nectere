@@ -78,8 +78,10 @@ Roadmap for nectere. Checked = done and verified.
 - [ ] Push notifications
 
 ## Milestone 6 — driving sessions
-- [ ] Web app: send a prompt / approve / stop through the Code command endpoints; live updates
-      over the existing SSE streams
+- [x] Web app: send a message, answer approvals, Stop (commands sealed in the browser with
+      `sealCommand`); checked end to end with `examples/fake_runner.rs`
+- [ ] Waiting messages (v2) for a computer that is asleep; live updates over SSE instead of polling
+- [ ] Try with a real `nexus claude` session on a laptop
 - [ ] Several sessions at once
 
 ## Milestone 7 — easy to try, then hosted
