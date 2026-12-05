@@ -12,7 +12,7 @@ hosted service. It comes with its own web app, served by the server itself, and 
 
 It is early software. Sign-in, device pairing, approving further devices, and end-to-end
 encrypted session sync work today: the `nexus` CLI's own two-device sync test passes against
-nectere in CI. Viewing synced sessions in the web app, and controlling sessions, do not yet. Read [Current limitations](#current-limitations) before relying on it.
+nectere in CI (intermittently; see [conformance/](conformance/README.md)). Viewing synced sessions in the web app, and controlling sessions, do not yet. Read [Current limitations](#current-limitations) before relying on it.
 
 Not affiliated with or endorsed by Nexus Laboratories. "Nexus" names the protocol nectere is
 compatible with.

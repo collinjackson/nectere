@@ -237,7 +237,7 @@ pub async fn get_thread(State(app): State<App>, headers: HeaderMap, Path(id): Pa
     let s = app.inner.lock().unwrap();
     match s.sync.threads.get(&id) {
         Some(t) => Json(thread_json(&id, t)).into_response(),
-        None => api_error(StatusCode::NOT_FOUND, "not_found", "no such thread"),
+        None => api_error(StatusCode::NOT_FOUND, "thread_not_found", "no such thread"),
     }
 }
 
@@ -343,7 +343,7 @@ pub async fn read_events(
     }
     let s = app.inner.lock().unwrap();
     let Some(t) = s.sync.threads.get(&id) else {
-        return api_error(StatusCode::NOT_FOUND, "not_found", "no such thread");
+        return api_error(StatusCode::NOT_FOUND, "thread_not_found", "no such thread");
     };
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
     let all = &t.events;
@@ -474,7 +474,7 @@ pub async fn get_key(
     }
     let s = app.inner.lock().unwrap();
     let Some(t) = s.sync.threads.get(&id) else {
-        return api_error(StatusCode::NOT_FOUND, "not_found", "no such thread");
+        return api_error(StatusCode::NOT_FOUND, "thread_not_found", "no such thread");
     };
     let found = match q.version {
         Some(v) => t.keys.get(&(v, q.device.clone())),
