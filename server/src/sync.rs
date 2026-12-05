@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-const AGENTS: [(&str, &str, &str); 6] = [
+pub(crate) const AGENTS: [(&str, &str, &str); 6] = [
     ("claude", "Claude Code", "npm i -g @anthropic-ai/claude-code"),
     ("codex", "Codex", "npm i -g @openai/codex"),
     ("antigravity", "Antigravity", "See https://antigravity.google"),
@@ -60,6 +60,11 @@ impl SyncState {
             })
             .collect();
         SyncState { sessions, threads }
+    }
+
+    /// Every agent session, oldest first (`areas::agents` exports them).
+    pub(crate) fn sessions(&self) -> &[Value] {
+        &self.sessions
     }
 }
 
@@ -101,26 +106,10 @@ fn is_agent(id: &str) -> bool {
     AGENTS.iter().any(|(a, _, _)| *a == id)
 }
 
-/// `GET /v1/agents/access` — every agent runs on the person's own subscription.
+/// `GET /v1/agents/access` — every agent runs on the person's own subscription. The answer, with the
+/// saved route preferences and their `ETag`, is built in `areas::agents`, which also serves `PUT`.
 pub async fn agent_access(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
-        return unauthenticated();
-    }
-    let agents: Vec<Value> = AGENTS
-        .iter()
-        .map(|(id, name, install)| {
-            json!({
-                "agent": id, "name": name, "install": install,
-                "route": "subscription", "from": "organization",
-                "routes": [
-                    { "route": "subscription", "access": "subscription", "available": true },
-                    { "route": "gateway", "access": null, "available": false,
-                      "reason": "nectere does not proxy model calls; the agent uses your own login" },
-                ],
-            })
-        })
-        .collect();
-    Json(json!({ "agentSubscriptions": true, "agents": agents })).into_response()
+    crate::areas::agents::get_access(&app, &headers)
 }
 
 /// `POST /v1/agents/check` — may this agent (and model) run? Always yes.
@@ -192,13 +181,9 @@ fn with_session(app: &App, id: &str, f: impl FnOnce(&mut Value)) -> Response {
     }
 }
 
-/// `GET /v1/agents/sessions/{id}`. Other names under `/sessions/` (the contract's `export.csv`,
-/// `export.jsonl`) are not implemented and answer as the router's fallback does.
+/// `GET /v1/agents/sessions/{id}`. (`export.csv` and `export.jsonl` are static routes in
+/// `areas::agents`, which the router matches first.)
 pub async fn get_session(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    if id.contains('.') {
-        let path = format!("/v1/agents/sessions/{id}");
-        return api_error(StatusCode::NOT_FOUND, "not_found", &format!("not implemented: {path}"));
-    }
     if !authed(&app, &headers) {
         return unauthenticated();
     }
