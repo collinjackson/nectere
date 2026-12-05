@@ -22,7 +22,7 @@ compatible with.
 ## Install
 
 Prebuilt binaries are attached to the
-[v0.3.0 release](https://github.com/collinjackson/nectere/releases/tag/v0.3.0) (a prerelease):
+[v0.4.0 release](https://github.com/collinjackson/nectere/releases/tag/v0.4.0) (a prerelease):
 
 | Platform | Archive |
 |---|---|
@@ -34,7 +34,7 @@ Each archive holds two binaries, `nectere-server` (the gateway) and `nectere` (t
 
 ```sh
 # Linux x86_64; on an Apple silicon Mac, use nectere-aarch64-apple-darwin instead
-curl -LO https://github.com/collinjackson/nectere/releases/download/v0.3.0/nectere-x86_64-unknown-linux-gnu.tar.gz
+curl -LO https://github.com/collinjackson/nectere/releases/download/v0.4.0/nectere-x86_64-unknown-linux-gnu.tar.gz
 tar xzf nectere-x86_64-unknown-linux-gnu.tar.gz
 cd nectere-x86_64-unknown-linux-gnu
 ```

@@ -1059,7 +1059,7 @@ dependencies = [
 
 [[package]]
 name = "nectere-client"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1074,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "nectere-crypto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "nectere-crypto-wasm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.2.17",
@@ -1104,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "nectere-server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "base64 0.23.1",

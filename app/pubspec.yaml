@@ -1,7 +1,7 @@
 name: nectere_app
 description: "nectere web client"
 publish_to: 'none'
-version: 0.3.0+1
+version: 0.4.0+1
 
 environment:
   sdk: ^3.14.0

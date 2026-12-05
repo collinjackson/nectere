@@ -1,6 +1,6 @@
 [package]
 name = "nectere-server"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Open gateway speaking the Nexus wire protocol (Nexus-compatible clients can point --url here)"
