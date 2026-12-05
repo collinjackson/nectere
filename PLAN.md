@@ -94,14 +94,14 @@ Roadmap for nectere. Checked = done and verified.
 - [x] Passkeys: register (API), sign in on `/device`; ES256 and EdDSA, verified with ring (no
       OpenSSL); tested with a software authenticator
 - [x] Web app: add and remove passkeys; the owner invites and removes people
-- [x] Hosted web app build (asks which server; storage per server), `vercel.json` with its CSP,
+- [x] Hosted web app build (asks which server; storage per server), Firebase Hosting (`firebase.json` with its CSP),
       CI deploy of prebuilt files with hashes and a build attestation (dormant until secrets)
 - [x] Server: opt-in CORS (`NECTERE_WEB_ORIGINS`) with Private Network Access; image drops root
       after fixing volume ownership (Fly.io)
 - [x] Fly.io: `deploy/fly/fly.toml`, CI deploy after each image, live smoke test after deploys and
       daily (`tools/smoke.sh`) — dormant until secrets
-- [ ] Create the Vercel project and the Fly app; add their secrets (needs the owner's accounts)
-- [ ] Playwright tests of the web app (local server in CI; the live Vercel + Fly pair daily)
+- [ ] Create the Firebase project and the Fly app (under the owner's personal accounts); add their secrets (needs the owner's accounts)
+- [ ] Playwright tests of the web app (local server in CI; the live Firebase + Fly pair daily)
 - [ ] Quotas and rate limits before opening sign-up publicly
 
 ## Later

@@ -48,4 +48,4 @@ jobs:
         if: steps.configured.outputs.yes
         env:
           SMOKE_TOKEN: ${{ secrets.FLY_SMOKE_TOKEN }}
-        run: tools/smoke.sh https://nectere-playground.fly.dev https://nectere.vercel.app
+        run: tools/smoke.sh https://nectere-playground.fly.dev https://nectere-web.web.app

@@ -1,16 +1,17 @@
 name: web-deploy
 
-# Builds the hosted web app (NECTERE_HOSTED: it asks which server to use) and deploys it to Vercel as
-# prebuilt static files: Vercel never builds anything. Every deploy publishes the build's file hashes
-# in the job summary and a GitHub build attestation, so anyone can check what the hosted app serves
-# against this repository.
+# Builds the hosted web app (NECTERE_HOSTED: it asks which server to use) and deploys it to Firebase
+# Hosting as prebuilt static files. Every deploy publishes the files' sha256 hashes in the job summary
+# and a GitHub build attestation, so anyone can check what the hosted app serves against this
+# repository. deploy/firebase/firebase.json sets its Content-Security-Policy.
 #
-# Dormant until these repository secrets exist: VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID.
+# Dormant until the repository secret FIREBASE_SERVICE_ACCOUNT and the repository variable
+# FIREBASE_PROJECT_ID exist (see deploy/README.md).
 
 on:
   push:
     branches: [main]
-    paths: ["app/**", "crypto/**", "crypto-wasm/**", "tools/build_web.sh", "deploy/vercel/**", ".github/workflows/web-deploy.yml"]
+    paths: ["app/**", "crypto/**", "crypto-wasm/**", "tools/build_web.sh", "deploy/firebase/**", ".github/workflows/web-deploy.yml"]
   workflow_dispatch:
 
 permissions:
@@ -27,17 +28,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
     steps:
       - name: Configured?
         id: configured
         run: |
-          if [ -n "$VERCEL_TOKEN" ] && [ -n "$VERCEL_ORG_ID" ] && [ -n "$VERCEL_PROJECT_ID" ]; then
+          if [ -n "$FIREBASE_SERVICE_ACCOUNT" ] && [ -n "$FIREBASE_PROJECT_ID" ]; then
             echo "yes=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Vercel secrets are not set; nothing to deploy." >> "$GITHUB_STEP_SUMMARY"
+            echo "FIREBASE_SERVICE_ACCOUNT / FIREBASE_PROJECT_ID are not set; nothing to deploy." >> "$GITHUB_STEP_SUMMARY"
           fi
       - if: steps.configured.outputs.yes
         uses: actions/checkout@v4
@@ -58,9 +58,9 @@ jobs:
         if: steps.configured.outputs.yes
         run: |
           ./tools/build_web.sh --dart-define=NECTERE_HOSTED=true --dart-define=NECTERE_COMMIT=${GITHUB_SHA::7}
-          cp deploy/vercel/vercel.json app/build/web/vercel.json
-          (cd app/build/web && find . -type f ! -name vercel.json | sort | xargs sha256sum) > web-sha256.txt
-          tar czf web.tar.gz -C app/build/web .
+          mkdir -p site && cp deploy/firebase/firebase.json site/ && cp -R app/build/web site/public
+          (cd site/public && find . -type f | sort | xargs sha256sum) > web-sha256.txt
+          tar czf web.tar.gz -C site/public .
 
       - name: Attest the build
         if: steps.configured.outputs.yes
@@ -68,14 +68,23 @@ jobs:
         with:
           subject-path: web.tar.gz
 
-      - name: Deploy to Vercel (prebuilt static files)
+      - name: Deploy to Firebase Hosting (prebuilt static files)
+        if: steps.configured.outputs.yes
+        id: deploy
+        uses: FirebaseExtended/action-hosting-deploy@v0.11.0
+        with:
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: ${{ vars.FIREBASE_PROJECT_ID }}
+          channelId: live
+          entryPoint: site
+
+      - name: Summary
         if: steps.configured.outputs.yes
         run: |
-          url=$(npx --yes vercel@65.17.0 deploy app/build/web --prod --yes --token "$VERCEL_TOKEN")
           {
             echo "## Hosted web app deployed"
             echo
-            echo "Commit \`${GITHUB_SHA::7}\` → $url"
+            echo "Commit \`${GITHUB_SHA::7}\` → ${{ steps.deploy.outputs.details_url }}"
             echo
             echo "<details><summary>File hashes (sha256)</summary>"
             echo

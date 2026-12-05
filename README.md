@@ -268,7 +268,7 @@ The server is configured through environment variables:
 | `BIND` (or `HOST`) | `127.0.0.1` | Address to listen on. |
 | `NECTERE_WEB_DIR` | `web/` next to the binary, else `app/build/web` | Folder with the built web app. |
 | `PUBLIC_URL` | `http://localhost:<PORT>` | Base URL of the approval link shown to the person signing in. Set it to the address their browser uses to reach the server. |
-| `NECTERE_WEB_ORIGINS` | none | Web apps hosted on other origins that may call the API (CORS), comma-separated, e.g. `https://nectere.vercel.app`. |
+| `NECTERE_WEB_ORIGINS` | none | Web apps hosted on other origins that may call the API (CORS), comma-separated, e.g. `https://nectere-web.web.app`. |
 | `NECTERE_DATA` | the OS data folder (see above) | The SQLite file for the server's state. `:memory:` keeps nothing, for tests. |
 | `NECTERE_OWNER_TOKEN` | generated once and saved | The password the `/device` page asks for before approving a sign-in. At least 12 characters. |
 | `NECTERE_AUTO_APPROVE` | off | Development and testing only. Set to `1`, `true` or `yes` to approve every sign-in instantly, with no approval page. Never turn it on for a server anyone else can reach. |

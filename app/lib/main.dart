@@ -11,7 +11,7 @@ import 'crypto.dart' as crypto;
 import 'account.dart';
 import 'sessions.dart';
 
-/// The hosted build (`--dart-define=NECTERE_HOSTED=true`, e.g. on Vercel) talks to a server the
+/// The hosted build (`--dart-define=NECTERE_HOSTED=true`, on Firebase Hosting) talks to a server the
 /// person chooses; the build a server serves talks to that server.
 const hosted = bool.fromEnvironment('NECTERE_HOSTED');
 

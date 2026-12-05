@@ -3,23 +3,28 @@
 How the hosted pieces are set up. Everything here also works with your own names; the server and
 web app are the same code people self-host.
 
-## The web app on Vercel
+## The web app on Firebase Hosting
 
 The hosted build asks which server to use (`NECTERE_HOSTED`). CI builds it and deploys the files as
-they are: Vercel never builds anything, and every deploy publishes the files' sha256 hashes and a
-GitHub build attestation (`.github/workflows/web-deploy.yml`). `vercel/vercel.json` sets its
-Content-Security-Policy.
+they are: Firebase never builds anything, and every deploy publishes the files' sha256 hashes and a
+GitHub build attestation (`.github/workflows/web-deploy.yml`). `firebase/firebase.json` sets its
+Content-Security-Policy and other headers.
 
-1. In Vercel, create a project (any framework setting; it only serves files), and an access token.
-2. Add the repository secrets `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` (the two ids are
-   in the project's settings, or in `.vercel/project.json` after `vercel link`).
-3. Run the `web-deploy` workflow, or push to `main`.
+Set it up under your **personal** Google account:
 
-A server the hosted app talks to must list its origin: `NECTERE_WEB_ORIGINS=https://<project>.vercel.app`.
+1. Create a Firebase project (for example `nectere-web`) and turn on Hosting. Its address is then
+   `https://<project>.web.app`.
+2. Create a service account that can deploy Hosting (the Firebase CLI's
+   `firebase init hosting:github` does this), and add its JSON key as the repository secret
+   `FIREBASE_SERVICE_ACCOUNT`.
+3. Add the repository variable `FIREBASE_PROJECT_ID` with the project's id.
+4. Run the `web-deploy` workflow, or push to `main`.
+
+A server the hosted app talks to must list its origin: `NECTERE_WEB_ORIGINS=https://<project>.web.app`.
 
 ## A server on Fly.io
 
-`fly/fly.toml` runs the published Docker image on one machine with a volume, stopped when idle and
+Set it up under your **personal** Fly.io account. `fly/fly.toml` runs the published Docker image on one machine with a volume, stopped when idle and
 started on the first request.
 
 ```sh
@@ -35,4 +40,5 @@ everyone else from the web app. Do not set `NECTERE_OPEN_SIGNUP` on a public ser
 For deploys from CI (`.github/workflows/fly-deploy.yml`, after each new image), add a deploy token as
 the repository secret `FLY_API_TOKEN` (`fly tokens create deploy --app nectere-playground`).
 
-Edit `app`, `PUBLIC_URL` and `NECTERE_WEB_ORIGINS` in `fly.toml` if you use other names.
+Edit `app`, `PUBLIC_URL` and `NECTERE_WEB_ORIGINS` in `fly.toml` (and the URLs in `fly-deploy.yml`) if
+you use other names.

@@ -13,8 +13,8 @@ primary_region = "sjc"
   PORT = "8799"
   NECTERE_DATA = "/data/server.db"
   PUBLIC_URL = "https://nectere-playground.fly.dev"
-  # The hosted web app (Vercel) may call this server's API.
-  NECTERE_WEB_ORIGINS = "https://nectere.vercel.app"
+  # The hosted web app (Firebase Hosting) may call this server's API.
+  NECTERE_WEB_ORIGINS = "https://nectere-web.web.app"
 
 [[mounts]]
   source = "nectere_data"

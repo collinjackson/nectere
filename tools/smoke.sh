@@ -3,7 +3,7 @@
 # security headers, answers the hosted web app's CORS preflight, and (with a token) signs in and
 # writes and reads back through its database.
 #
-#   tools/smoke.sh https://nectere-playground.fly.dev [https://nectere.vercel.app]
+#   tools/smoke.sh https://nectere-playground.fly.dev [https://nectere-web.web.app]
 #   SMOKE_TOKEN=<an API key of a test account> tools/smoke.sh ...
 set -euo pipefail
 base=${1:?server URL}
