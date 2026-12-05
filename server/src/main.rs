@@ -33,6 +33,10 @@ struct App {
     auto_approve: bool,
     /// when the server started (the built-in organization's `createdAt`)
     started: String,
+    /// The owner's secret: approving a sign-in on `/device` requires it.
+    owner_token: Arc<String>,
+    /// `NECTERE_OPEN_SIGNUP`: let anyone call `POST /v1/tenants` for an API key (testing only).
+    open_signup: bool,
     inner: Arc<Mutex<Store>>,
 }
 
@@ -68,10 +72,23 @@ async fn main() {
         std::env::var("NECTERE_AUTO_APPROVE").as_deref(),
         Ok("1" | "true" | "yes")
     );
+    let open_signup = matches!(std::env::var("NECTERE_OPEN_SIGNUP").as_deref(), Ok("1" | "true" | "yes"));
+    let owner_token = match std::env::var("NECTERE_OWNER_TOKEN") {
+        Ok(t) if t.len() >= 12 => t,
+        Ok(_) => panic!("NECTERE_OWNER_TOKEN must be at least 12 characters"),
+        Err(_) => {
+            let t = user_code() + &user_code() + &user_code();
+            println!("owner token for approving sign-ins: {t}");
+            println!("  (generated for this run; set NECTERE_OWNER_TOKEN to choose your own)");
+            t
+        }
+    };
     let app = App {
         base: base.clone(),
         auto_approve,
         started: humantime::format_rfc3339_seconds(std::time::SystemTime::now()).to_string(),
+        owner_token: Arc::new(owner_token),
+        open_signup,
         inner: Arc::new(Mutex::new(Store::default())),
     };
     let router = Router::new()
@@ -142,6 +159,13 @@ async fn readyz() -> Json<Value> {
 /// built-in organization and user, so this only mints a key. Like the `/device` page, it asks for no
 /// credentials (see the README's limitations).
 async fn create_tenant(State(app): State<App>, Json(body): Json<Value>) -> Response {
+    if !app.open_signup {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "signup_closed",
+            "this server does not take sign-ups; sign in with the device flow (nexus auth login --url ...)",
+        );
+    }
     let api_key = format!("nx_{}", uuid::Uuid::new_v4().simple());
     app.inner.lock().unwrap().tokens.insert(api_key.clone());
     let name = body.get("name").and_then(Value::as_str).unwrap_or("Local");
@@ -351,38 +375,86 @@ struct CodeQuery {
     code: Option<String>,
 }
 
-/// `GET /device` — the approval page.
-async fn device_page(Query(q): Query<CodeQuery>) -> Html<String> {
-    let code = q.code.unwrap_or_default();
-    Html(format!(
-        "<!doctype html><meta charset=utf-8><title>Approve device</title>\
-         <body style='font-family:system-ui;max-width:28rem;margin:4rem auto'>\
-         <h2>Approve this device?</h2>\
+/// A user code as typed or linked: only the code alphabet, at most 8 characters. Never echo
+/// anything else into the page.
+fn clean_code(text: &str) -> String {
+    text.trim()
+        .to_uppercase()
+        .bytes()
+        .filter(|b| USER_CODE_ALPHABET.contains(b))
+        .take(8)
+        .map(char::from)
+        .collect()
+}
+
+/// The approval page's headers: no framing (clickjacking), no scripts, forms post only here.
+fn locked_down(html: String) -> Response {
+    (
+        [
+            (axum::http::header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"),
+            (axum::http::header::X_FRAME_OPTIONS, "DENY"),
+            (axum::http::header::REFERRER_POLICY, "no-referrer"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        Html(html),
+    )
+        .into_response()
+}
+
+fn device_form(code: &str, note: &str) -> String {
+    format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Approve sign-in</title>\
+         <body style='font-family:system-ui;max-width:28rem;margin:4rem auto;padding:0 1rem'>\
+         <h2>Approve this sign-in?</h2>\
+         <p>Only approve a code you started yourself, on a device you are holding.</p>{note}\
          <form method=post action='/device/approve'>\
-         <p>Code: <input name=user_code value='{code}' style='font-size:1.2rem'></p>\
+         <p><label>Code<br><input name=user_code value='{code}' autocomplete=off style='font-size:1.2rem'></label></p>\
+         <p><label>Owner token<br><input name=owner_token type=password autocomplete=current-password style='font-size:1.2rem'></label></p>\
          <button style='font-size:1.1rem;padding:.5rem 1rem'>Approve</button>\
          </form></body>"
-    ))
+    )
+}
+
+/// `GET /device` — the approval page.
+async fn device_page(Query(q): Query<CodeQuery>) -> Response {
+    locked_down(device_form(&clean_code(&q.code.unwrap_or_default()), ""))
 }
 
 #[derive(Deserialize)]
 struct ApproveForm {
     user_code: String,
+    #[serde(default)]
+    owner_token: String,
 }
 
-/// `POST /device/approve` — mark the login approved and mint a token.
-async fn approve(State(app): State<App>, Form(f): Form<ApproveForm>) -> Html<String> {
-    let code = f.user_code.trim().to_uppercase();
+/// Compares secrets in time that does not depend on where they differ.
+fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// `POST /device/approve` — with the owner token, mark the login approved and mint a token.
+async fn approve(State(app): State<App>, Form(f): Form<ApproveForm>) -> Response {
+    let code = clean_code(&f.user_code);
+    if !same_secret(&f.owner_token, &app.owner_token) {
+        let note = "<p style='color:#b00'>That owner token is not right. The server prints it when it starts.</p>";
+        let mut r = locked_down(device_form(&code, note));
+        *r.status_mut() = StatusCode::FORBIDDEN;
+        return r;
+    }
     let mut s = app.inner.lock().unwrap();
     let Some(device_code) = s.by_user.get(&code).cloned() else {
-        return Html("<p>Unknown code.</p>".into());
+        let mut r = locked_down(device_form(&code, "<p style='color:#b00'>Unknown or expired code.</p>"));
+        *r.status_mut() = StatusCode::NOT_FOUND;
+        return r;
     };
     let token = uuid::Uuid::new_v4().simple().to_string();
     s.tokens.insert(token.clone());
     if let Some(p) = s.logins.get_mut(&device_code) {
         p.token = Some(token);
     }
-    Html("<p>Approved. You can close this tab and return to your terminal or the nectere web app.</p>".into())
+    // A code approves once.
+    s.by_user.remove(&code);
+    locked_down("<p style='font-family:system-ui'>Approved. You can close this tab and return to your terminal or the nectere web app.</p>".into())
 }
 
 /// Logs every request so we can see what a client calls during login.

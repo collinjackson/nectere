@@ -30,8 +30,8 @@ Roadmap for nectere. Checked = done and verified.
       server verifies the approver's Ed25519 signature; the `nexus` CLI opens the sealed handover and
       confirms the approver's code
 - [x] Bearer token required on devices, approve, and modules endpoints
-- [ ] Authenticate the `/device` sign-in approval page (today anyone who can reach the server can
-      approve their own sign-in)
+- [x] Authenticate the `/device` sign-in approval page: an owner token, one use per code, escaped
+      input, no framing or scripts; `POST /v1/tenants` off unless `NECTERE_OPEN_SIGNUP`
 - [x] Schema test: every response checked against the Nexus contract (`conformance/`), plus a
       scoreboard of implemented operations in the CI job summary
 - [x] `/readyz`, `POST /v1/tenants` (API key), `GET|PUT /v1/orgs/settings`

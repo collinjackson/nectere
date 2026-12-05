@@ -125,6 +125,7 @@ fn responses_match_the_nexus_contract() {
             .env("PUBLIC_URL", &base)
             .env("NECTERE_AUTO_APPROVE", "1")
             .env("NECTERE_WEB_DIR", "/nonexistent")
+            .env("NECTERE_OPEN_SIGNUP", "1")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()

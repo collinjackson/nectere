@@ -53,9 +53,15 @@ as described in [CONTRIBUTING.md](CONTRIBUTING.md).
 ```
 
 ```
+owner token for approving sign-ins: 7KQ2M9XRPW4HJ3NBTC6VDFGY
+  (generated for this run; set NECTERE_OWNER_TOKEN to choose your own)
 serving the web app from …/web
 nectere-server listening on 127.0.0.1:8799, public http://127.0.0.1:8799
 ```
+
+The **owner token** is the password for approving sign-ins: every sign-in, from the web app or a
+CLI, ends on the server's `/device` page, which asks for it. The server makes a new one each time
+it starts. To keep one across restarts (and in a password manager), set `NECTERE_OWNER_TOKEN`.
 
 With no configuration the server listens on `127.0.0.1:8799`, so only programs on the same machine
 can reach it. It logs each request to stderr. Stop it with Ctrl-C; nothing is saved (see
@@ -67,7 +73,8 @@ Open the server's address, <http://127.0.0.1:8799>, in a browser. Nothing else t
 
 ![The nectere web app: this browser is a trusted device, approved by the nectere CLI](docs/images/web.jpg)
 
-1. **Sign in.** An approval page opens in a new tab; approve the code there.
+1. **Sign in.** An approval page opens in a new tab; check the code, enter the owner token, and
+   approve.
 2. **Pair this browser.** It generates device keys in the browser and registers the public half.
    The first device on a server is trusted automatically.
 3. **Approve other devices.** When another device (a second browser, `nectere`, or the `nexus` CLI)
@@ -98,7 +105,8 @@ nexus auth login --url http://127.0.0.1:8799
 ```
 
 Sign-in is the OAuth device flow: the CLI prints a one-time code and a link to the server's
-`/device` page. Open the link in a browser, check the code, and click **Approve**. The CLI then
+`/device` page. Open the link in a browser, check the code, enter the owner token, and click
+**Approve**. The CLI then
 reports that you are signed in.
 
 ![The nexus CLI signing in to a nectere server](docs/images/interop.svg)
@@ -119,7 +127,7 @@ nectere whoami     # show the signed-in identity
 ```
 
 `nectere login` prints a link to the server's `/device` page and a code, then waits while you open
-the link and click **Approve**.
+the link, enter the owner token and click **Approve**.
 
 ![The nectere CLI signing in to a nectere server](docs/images/login.svg)
 
@@ -204,7 +212,9 @@ The server is configured through environment variables:
 | `BIND` (or `HOST`) | `127.0.0.1` | Address to listen on. |
 | `NECTERE_WEB_DIR` | `web/` next to the binary, else `app/build/web` | Folder with the built web app. |
 | `PUBLIC_URL` | `http://127.0.0.1:<PORT>` | Base URL of the approval link shown to the person signing in. Set it to the address their browser uses to reach the server. |
+| `NECTERE_OWNER_TOKEN` | generated at start | The password the `/device` page asks for before approving a sign-in. At least 12 characters. |
 | `NECTERE_AUTO_APPROVE` | off | Development and testing only. Set to `1`, `true` or `yes` to approve every sign-in instantly, with no approval page. Never turn it on for a server anyone else can reach. |
+| `NECTERE_OPEN_SIGNUP` | off | Testing only. Lets anyone get an API key from `POST /v1/tenants`, as Nexus's acceptance test does. |
 
 For example:
 
@@ -221,9 +231,9 @@ The server speaks plain HTTP and has no TLS of its own. To use it from another m
 3. Set `PUBLIC_URL` to the address people will open, for example `https://nectere.example.com`.
 4. Point clients at that address with `nexus auth login --url <address>` or `NEXUS_URL=<address>`.
 
-Do not expose it to the public internet yet. The sign-in approval page does not ask who you are,
-so anyone who can reach the server can approve a sign-in for themselves. Only expose it to networks where
-you trust everyone on them.
+Use TLS for anything beyond your own machine: the owner token and sign-in tokens otherwise cross
+the network in the clear. Do not expose it to the public internet yet; it is early software with
+one built-in user. A private network such as Tailscale is the safest setup.
 
 CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are not tested.
 
@@ -232,10 +242,8 @@ CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are
 - **Nothing is saved.** All state is held in memory. Restarting the server forgets every device
   and sign-in, and clients have to sign in and pair again.
 - **No TLS.** See [Reaching the server from other machines](#reaching-the-server-from-other-machines).
-- **No accounts.** Everyone signs in as the same built-in user (`you@localhost`). The API needs a
-  token from a sign-in, but the `/device` page that approves sign-ins asks for no credentials, so
-  anyone who can reach the server can approve a sign-in for themselves. The same goes for
-  `POST /v1/tenants`, which hands out an API key.
+- **One built-in user.** Everyone who signs in is `you@localhost`; the owner token is the only
+  credential. There are no separate accounts yet.
 - **Only `nectere` devices (the web app or the CLI) can approve.** See [Devices](#devices).
 - **The web app keeps its device key in local storage**, readable by any script on the server's
   origin. A non-extractable key is planned.

@@ -72,6 +72,8 @@ jobs:
           # The test requires it to be set; nectere keeps state in memory and ignores it.
           TEST_DATABASE_URL: postgres://unused@127.0.0.1/unused
           NECTERE_WEB_DIR: /nonexistent
+          # The test signs up with POST /v1/tenants, which nectere only allows when asked.
+          NECTERE_OPEN_SIGNUP: "1"
         run: |
           set -o pipefail
           cargo test --locked -p nexus-cli --test it session_sync_e2e:: -- --ignored --nocapture 2>&1 | tee ../e2e.log
