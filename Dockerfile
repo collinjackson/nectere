@@ -21,7 +21,7 @@ RUN git clone --depth 1 --branch ${FLUTTER_VERSION} https://github.com/flutter/f
     && /opt/flutter/bin/flutter --disable-analytics >/dev/null \
     && /opt/flutter/bin/flutter precache --web
 RUN rustup target add wasm32-unknown-unknown
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo install --locked wasm-bindgen-cli --version ${WASM_BINDGEN_VERSION}
 ENV PATH=/opt/flutter/bin:$PATH \
     CC_wasm32_unknown_unknown=clang \
@@ -34,7 +34,7 @@ COPY client client
 COPY server server
 COPY app app
 COPY tools/build_web.sh tools/build_web.sh
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/target \
     ./tools/build_web.sh
 
@@ -59,7 +59,7 @@ COPY crypto crypto
 COPY crypto-wasm crypto-wasm
 COPY client client
 COPY server server
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/target \
     cargo build --locked --release -p nectere-server --target "$(cat /target)" \
     && cp "target/$(cat /target)/release/nectere-server" /nectere-server
