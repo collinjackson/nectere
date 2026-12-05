@@ -3,11 +3,15 @@ name: conformance
 # Runs the `nexus` CLI's own two-device acceptance test (apps/cli/tests/session_sync_e2e.rs, MIT)
 # with nectere-server as the gateway. The test is built from source at a pinned commit.
 # It pairs the CLI by code, syncs a `nexus claude` session (with a stand-in `claude`), and checks a
-# second device decrypts every event. It passes in about a third of runs: on the resumed session the
-# CLI sometimes never reads the stand-in's new transcript lines into its own log, so it uploads only
-# the session event. That happens before any request reaches the server, so the job is a signal, not
-# a gate, until the race is understood. The job summary lists endpoints the test called that nectere
-# does not implement.
+# second device decrypts every event. The job fails if it does not pass. The job summary lists
+# endpoints the test called that nectere does not implement.
+#
+# One patch to the test, applied below: its stand-in `claude` writes a transcript for every call,
+# including `claude auth status`, which the CLI runs when an agent uses the person's own subscription
+# (nectere's only route; Nexus's own run of this test uses its gateway route and never makes that
+# call). The stray `.jsonl` transcript then makes the test resume the wrong conversation about half
+# the time, because it takes the first file `read_dir` lists. The patch makes the stand-in answer
+# `auth` calls without writing a transcript.
 
 on:
   push:
@@ -48,13 +52,20 @@ jobs:
       - name: Build nectere-server
         run: cargo build -p nectere-server
 
+      - name: Patch the test's stand-in claude to ignore `claude auth` calls (see the top of this file)
+        working-directory: nexus-src
+        run: |
+          f=apps/cli/tests/session_sync_e2e.rs
+          sed -i 's|^\[ "\$1" = --version \] && echo "9.9.9 (stand-in)" && exit 0$|&\n[ "$1" = auth ] \&\& exit 1|' "$f"
+          git diff --exit-code --quiet "$f" && { echo "::error::the patch did not apply; the test changed upstream"; exit 1; }
+          git diff "$f"
+
       - name: Build the nexus CLI's acceptance test (its own toolchain, from rust-toolchain.toml)
         working-directory: nexus-src
         run: cargo test --locked -p nexus-cli --test it --no-run
 
       - name: Run it against nectere-server
         id: run
-        continue-on-error: true
         working-directory: nexus-src
         env:
           NEXUS_SYNC_E2E_GATEWAY: ${{ github.workspace }}/target/debug/nectere-server

@@ -30,7 +30,16 @@ the test then reports.
 `.github/workflows/conformance.yml` builds the `nexus` CLI's own two-device acceptance test
 (`apps/cli/tests/session_sync_e2e.rs`) from source at the same commit and runs it with
 nectere-server as the gateway. It pairs the CLI by code, syncs a `nexus claude` session, and checks
-that a second device decrypts every event, and that the server held only ciphertext. It passes
-in about a third of runs. In the others, the CLI's resumed session never reads its stand-in
-`claude`'s new transcript lines, so it uploads only one event; the server log shows the upload
-ranges. Until that race is understood, the job reports instead of failing.
+that a second device decrypts every event, and that the server held only ciphertext. The job
+fails if it does not pass.
+
+The workflow patches one line of the test. Its stand-in `claude` writes a transcript even for
+`claude auth status`, which the CLI runs only when an agent uses the person's own subscription.
+That is nectere's only route; Nexus's own run of the test uses its gateway route, so it never
+makes the call. With the stray transcript present, the test resumes the wrong conversation about
+half the time, because it takes whichever file `read_dir` lists first. The patch makes the stand-in
+ignore `auth` calls. Without it the test passed 4 of 10 local runs; with it, 12 of 12.
+
+To run it locally on macOS, set `TMPDIR` to a path without symlinks (for example under
+`/private/tmp`): the default `/var/folders/...` is a symlink, and the stand-in and the CLI then
+name the transcript's folder differently, so nothing syncs.

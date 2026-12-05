@@ -2,6 +2,7 @@
 
 [![ci](https://github.com/collinjackson/nectere/actions/workflows/ci.yml/badge.svg)](https://github.com/collinjackson/nectere/actions/workflows/ci.yml)
 [![interop](https://github.com/collinjackson/nectere/actions/workflows/interop.yml/badge.svg)](https://github.com/collinjackson/nectere/actions/workflows/interop.yml)
+[![nexus CLI sync test](https://github.com/collinjackson/nectere/actions/workflows/conformance.yml/badge.svg)](conformance/README.md)
 [![core protocol](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fcollinjackson%2Fnectere%2Fmain%2Fconformance%2Fcoverage.json)](conformance/COVERAGE.md)
 [![license: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
@@ -12,7 +13,7 @@ hosted service. It comes with its own web app, served by the server itself, and 
 
 It is early software. Sign-in, device pairing, approving further devices, and end-to-end
 encrypted session sync work today: the `nexus` CLI's own two-device sync test passes against
-nectere in CI (intermittently; see [conformance/](conformance/README.md)). Viewing synced sessions in the web app, and controlling sessions, do not yet. Read [Current limitations](#current-limitations) before relying on it.
+nectere in CI. Viewing synced sessions in the web app, and controlling sessions, do not yet. Read [Current limitations](#current-limitations) before relying on it.
 
 Not affiliated with or endorsed by Nexus Laboratories. "Nexus" names the protocol nectere is
 compatible with.
