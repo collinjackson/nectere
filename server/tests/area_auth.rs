@@ -17,7 +17,9 @@ fn whoami(c: &mut Checker, token: &str) -> u16 {
 #[test]
 fn api_keys_list_create_page_and_revoke() {
     let (_srv, mut c) = common::start(18850);
-    let signup = c.token.clone().unwrap();
+    // A fresh account from sign-up: its only token is the sign-up API key.
+    let signup = common::sign_up(&mut c, "keys");
+    c.token = Some(signup.clone());
 
     // Signed out: refused.
     c.token = None;
@@ -102,11 +104,16 @@ fn api_keys_list_create_page_and_revoke() {
         "/v1/auth/token",
         Some(json!({ "device_code": da["device_code"], "grant_type": "urn:ietf:params:oauth:grant-type:device_code" })),
     );
-    let cli = tok["access_token"].as_str().unwrap();
+    let cli = tok["access_token"].as_str().unwrap().to_string();
+    // The test server approves device sign-ins as its owner: the token is the owner's, so this
+    // account's list does not show it, and the owner's does.
     let (_, list) = c.call("get", "/v1/auth/tokens", "/v1/auth/tokens", None);
-    let kinds: Vec<&str> = list["tokens"].as_array().unwrap().iter().map(|t| t["kind"].as_str().unwrap()).collect();
-    assert_eq!(kinds.iter().filter(|k| **k == "cli").count(), 1, "{list}");
-    assert!(list["tokens"].as_array().unwrap().iter().any(|t| t["prefix"] == cli[..7]));
+    assert!(!list["tokens"].as_array().unwrap().iter().any(|t| t["prefix"] == cli[..7]), "{list}");
+    let mine = c.token.replace(cli.clone());
+    let (_, list) = c.call("get", "/v1/auth/tokens", "/v1/auth/tokens", None);
+    let ours = list["tokens"].as_array().unwrap().iter().find(|t| t["prefix"] == cli[..7]).cloned();
+    assert_eq!(ours.as_ref().map(|t| t["kind"].clone()), Some(json!("cli")), "{list}");
+    c.token = mine;
 
     // The iPhone app's sign-in through Nexus UI is not implemented.
     let (status, body) = c.call(

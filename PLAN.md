@@ -38,7 +38,7 @@ Roadmap for nectere. Checked = done and verified.
 - [x] `conformance.yml` runs the `nexus` repo's own two-device acceptance test
       (`apps/cli/tests/session_sync_e2e.rs`, MIT, built from source) against nectere-server
 - [x] Pass it: pair by code, sync a `nexus claude` session, a second device decrypts every event
-- [ ] Real accounts (today everyone is `you@localhost`)
+- [x] Accounts (see Milestone 7)
 - [x] Persist state: one SQLite file (`NECTERE_DATA`); tokens stored as hashes; tested across a
       hard restart
 - [x] Revoke a device; recovery with a passkey or recovery code; org and team key copies
@@ -84,7 +84,9 @@ Roadmap for nectere. Checked = done and verified.
 
 ## Milestone 7 — easy to try, then hosted
 - [x] Docker image (amd64 + arm64, non-root, `/data` volume) published to GHCR from CI
-- [ ] Real accounts: per-user isolation of devices, sessions and settings
+- [x] Accounts: each account's devices, sessions, settings and tokens in its own store and SQLite
+      file; a registry maps sign-in tokens to accounts; the pre-accounts database becomes the owner's
+- [ ] Invites from the owner; sign-in with a passkey, or a password as fallback, on `/device`
 - [ ] Hosted playground (needs real accounts and rate limits first)
 
 ## Later

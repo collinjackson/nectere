@@ -17,7 +17,7 @@
 //! - `GET /v1/agents/sessions/export.{csv,jsonl}`: the agent sessions as files.
 //! - `conversations`, `memory`, `profiles`: stores (see the submodules).
 
-use crate::{api_error, authed, unauthenticated, App, Store};
+use crate::{account, api_error, authed, unauthenticated, App, Store};
 use axum::{
     body::Bytes,
     extract::{Query, State},
@@ -47,9 +47,8 @@ pub fn routes() -> Router<App> {
 }
 
 /// The built-in person every store here belongs to.
-const PERSON: &str = "local-user";
 /// The document holding the saved route preferences and their version.
-const ACCESS: (&str, &str) = ("agents.access", PERSON);
+const ACCESS: (&str, &str) = ("agents.access", "me");
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers
@@ -196,18 +195,19 @@ fn access_response(s: &Store, headers: &HeaderMap) -> Response {
 
 /// `GET /v1/agents/access` (routed in `main.rs` to `sync::agent_access`, which calls this).
 pub(crate) fn get_access(app: &App, headers: &HeaderMap) -> Response {
-    if !authed(app, headers) {
+    let Some(acct) = crate::account(app, headers) else {
         return unauthenticated();
-    }
-    access_response(&app.inner.lock().unwrap(), headers)
+    };
+    let s = acct.lock().unwrap();
+    access_response(&s, headers)
 }
 
 /// `PUT /v1/agents/access` — save (or with null forget) the route each agent takes. Only
 /// `subscription` can be saved: nectere has no `gateway` route (`route_unsupported`).
 async fn put_access(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let body = match json_object(&body) {
         Ok(b) => b,
         Err(r) => return r,
@@ -223,7 +223,7 @@ async fn put_access(State(app): State<App>, headers: HeaderMap, body: Bytes) -> 
             return bad(&format!("{agent}: the route must be gateway, subscription or null"));
         }
     }
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let (mut prefs, version) = access_state(&s);
     match if_match(&headers) {
         Some(Some(v)) if v == version => {}
@@ -315,9 +315,9 @@ fn plan_offers(plans: Option<&Value>) -> Result<Vec<Offer>, Response> {
 /// a pinned model runs on a plan that has room for it; anything else is a `stop`, and the client
 /// starts the agent as it would without Auto.
 async fn route_agent(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let body = match json_object(&body) {
         Ok(b) => b,
         Err(r) => return r,
@@ -371,7 +371,7 @@ async fn route_agent(State(app): State<App>, headers: HeaderMap, body: Bytes) ->
     if auto && offers.iter().any(|(a, ..)| a.is_none()) {
         return bad("with agent auto, each plan names its agent");
     }
-    if !subscriptions_on(&app.inner.lock().unwrap()) {
+    if !subscriptions_on(&acct.lock().unwrap()) {
         return Json(route_answer("stop", &agent, "no_offer")).into_response();
     }
     // The plan models this launch may start, as (agent, account, model, room).
@@ -488,7 +488,7 @@ fn session_status(s: &Value) -> &'static str {
 
 /// One stored session as an `AgentSessionRow`. nectere records no model calls (it proxies none) and
 /// keeps no usage reports, so those counts are 0 or unknown (null).
-fn session_row(s: &Value) -> Value {
+fn session_row(s: &Value, person: &str) -> Value {
     let via = s["via"].as_str().filter(|v| matches!(*v, "nexus" | "subscription" | "ori")).unwrap_or("subscription");
     let access = match s["access"].as_str() {
         Some(a @ ("subscription" | "byok" | "nexus")) => json!(a),
@@ -501,7 +501,7 @@ fn session_row(s: &Value) -> Value {
         "model": s["model"].as_str().unwrap_or(""),
         "via": via,
         "access": access,
-        "userId": PERSON,
+        "userId": person,
         "teamId": null,
         "status": session_status(s),
         "startedAt": s["startedAt"],
@@ -546,6 +546,8 @@ struct Export {
     /// sessions held when the file was made: later ones are not in it
     watermark: usize,
     next_cursor: Option<String>,
+    /// the account the export is of
+    person: String,
 }
 
 /// The cursor of a cut file: where the next file starts, bound to the query.
@@ -630,10 +632,10 @@ fn export_rows(s: &Store, q: &HashMap<String, String>) -> Result<Export, Respons
     let mut next_cursor = None;
     for (i, sess) in sessions[..watermark].iter().enumerate().skip(start) {
         let day = sess["startedAt"].as_str().and_then(|d| d.get(..10)).unwrap_or("");
-        let row = session_row(sess);
+        let row = session_row(sess, s.person());
         let keep = day >= from_day.as_str()
             && day <= to_day.as_str()
-            && q.get("person").is_none_or(|p| p == PERSON)
+            && q.get("person").is_none_or(|p| p == s.person())
             && q.get("agent").is_none_or(|a| row["agent"] == a.as_str())
             && q.get("via").is_none_or(|v| row["via"] == v.as_str())
             && statuses.contains(&row["status"].as_str().unwrap_or(""));
@@ -646,7 +648,7 @@ fn export_rows(s: &Store, q: &HashMap<String, String>) -> Result<Export, Respons
         }
         rows.push(row);
     }
-    Ok(Export { rows, filters, from: from_day, to: to_day, watermark, next_cursor })
+    Ok(Export { rows, filters, from: from_day, to: to_day, watermark, next_cursor, person: s.person().to_string() })
 }
 
 fn manifest(e: &Export, export_id: &str, checksum: String, token: Option<&str>) -> Value {
@@ -656,7 +658,7 @@ fn manifest(e: &Export, export_id: &str, checksum: String, token: Option<&str>) 
         "format": "jsonl",
         "schemaVersion": 1,
         "scope": {
-            "userId": PERSON,
+            "userId": e.person,
             // The credential, named by a prefix of its hash, never the token itself.
             "keyId": format!("key_{}", &crate::store::token_hash(token.unwrap_or(""))[..12]),
             "filters": e.filters,
@@ -697,10 +699,10 @@ fn export_response(content_type: &'static str, export_id: &str, body: String) ->
 
 /// `GET /v1/agents/sessions/export.csv`.
 async fn export_csv(State(app): State<App>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let e = match export_rows(&app.inner.lock().unwrap(), &q) {
+    };
+    let e = match export_rows(&acct.lock().unwrap(), &q) {
         Ok(e) => e,
         Err(r) => return r,
     };
@@ -718,10 +720,10 @@ async fn export_csv(State(app): State<App>, headers: HeaderMap, Query(q): Query<
 
 /// `GET /v1/agents/sessions/export.jsonl` — one row per line, then `{"manifest": …}`.
 async fn export_jsonl(State(app): State<App>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let e = match export_rows(&app.inner.lock().unwrap(), &q) {
+    };
+    let e = match export_rows(&acct.lock().unwrap(), &q) {
         Ok(e) => e,
         Err(r) => return r,
     };

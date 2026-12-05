@@ -16,7 +16,7 @@
 //! - `GET /v1/desktop/download-access`: not applicable (`conformance/scope.json`); left to the
 //!   router's fallback.
 
-use crate::{api_error, authed, bearer, not_implemented, store, unauthenticated, App, Store};
+use crate::{account, api_error, bearer, not_implemented, store, unauthenticated, App, Store};
 use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
@@ -82,7 +82,7 @@ pub(crate) fn forget_token(s: &mut Store, hash: &str) {
 /// Every live token as the wire `Token`, newest first. `current` marks the caller's.
 fn live_tokens(app: &App, s: &Store, caller_hash: &str) -> Vec<Value> {
     let mut out: Vec<Value> = s
-        .tokens
+        .token_hashes()
         .iter()
         .map(|hash| {
             let meta = s.doc_get(TOKENS, &token_id(hash)).cloned().unwrap_or_else(|| {
@@ -91,7 +91,7 @@ fn live_tokens(app: &App, s: &Store, caller_hash: &str) -> Vec<Value> {
             });
             let mut t = json!({
                 "id": token_id(hash),
-                "userId": "local-user",
+                "userId": s.person(),
                 "kind": meta["kind"],
                 "prefix": meta["prefix"],
                 "createdAt": meta["createdAt"],
@@ -114,9 +114,9 @@ fn bad_request(code: &str, message: &str) -> Response {
 
 /// `GET /v1/auth/tokens` — the live tokens, newest first; `limit` and `cursor` page it.
 async fn list_tokens(State(app): State<App>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if q.get("all").is_some_and(|a| a != "1") {
         return bad_request("invalid_request", "all must be 1");
     }
@@ -126,7 +126,7 @@ async fn list_tokens(State(app): State<App>, headers: HeaderMap, Query(q): Query
         Some(_) => return bad_request("invalid_request", "limit must be 1 to 500"),
     };
     let caller = store::token_hash(bearer(&headers).unwrap_or_default());
-    let s = app.inner.lock().unwrap();
+    let s = acct.lock().unwrap();
     // One person: your tokens and everyone's (`all=1`, owners) are the same.
     let all = live_tokens(&app, &s, &caller);
     if limit.is_none() && !q.contains_key("cursor") {
@@ -149,16 +149,16 @@ async fn list_tokens(State(app): State<App>, headers: HeaderMap, Query(q): Query
 
 /// `POST /v1/auth/tokens` — a new personal API key; the key itself is in this answer only.
 async fn create_token(State(app): State<App>, headers: HeaderMap, body: Option<Json<Value>>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let label = body.as_ref().and_then(|b| b["label"].as_str()).map(str::trim).unwrap_or_default();
     if label.is_empty() || label.chars().count() > LABEL_MAX {
         return bad_request("invalid_request", "label must be 1 to 200 characters");
     }
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let api_keys = s
-        .tokens
+        .token_hashes()
         .iter()
         .filter(|h| s.doc_get(TOKENS, &token_id(h)).is_some_and(|d| d["kind"] == "api"))
         .count();
@@ -169,7 +169,7 @@ async fn create_token(State(app): State<App>, headers: HeaderMap, body: Option<J
     s.add_token_as(&token, "api", Some(label));
     let meta = s.doc_get(TOKENS, &token_id(&store::token_hash(&token))).cloned().unwrap_or_default();
     let created = json!({
-        "id": meta["id"], "userId": "local-user", "kind": "api", "prefix": meta["prefix"],
+        "id": meta["id"], "userId": s.person(), "kind": "api", "prefix": meta["prefix"],
         "label": label, "createdAt": meta["createdAt"], "current": false, "token": token,
     });
     (StatusCode::CREATED, Json(created)).into_response()
@@ -177,14 +177,14 @@ async fn create_token(State(app): State<App>, headers: HeaderMap, body: Option<J
 
 /// `DELETE /v1/auth/tokens/{id}` — revoke a token at once.
 async fn revoke_token(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
         return bad_request("invalid_request", "a token id is letters, digits, _ and -");
     }
-    let mut s = app.inner.lock().unwrap();
-    let Some(hash) = s.tokens.iter().find(|h| token_id(h) == id).cloned() else {
+    let mut s = acct.lock().unwrap();
+    let Some(hash) = s.token_hashes().into_iter().find(|h| token_id(h) == id) else {
         return api_error(StatusCode::NOT_FOUND, "not_found", &format!("no token {id}"));
     };
     s.remove_token_hash(&hash);
@@ -193,11 +193,11 @@ async fn revoke_token(State(app): State<App>, headers: HeaderMap, Path(id): Path
 
 /// `POST /v1/auth/logout` — revoke the calling token.
 async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let Some(token) = bearer(&headers) else { return unauthenticated() };
-    app.inner.lock().unwrap().remove_token(token);
+    acct.lock().unwrap().remove_token(token);
     Json(json!({ "revoked": true })).into_response()
 }
 
@@ -226,9 +226,9 @@ fn scoped_mint_id(id: &str) -> Option<&str> {
 /// mints and accepts no scoped keys, so the key cannot work here either way; like Nexus's Gateway,
 /// it takes any well-formed id and answers `already` for a repeat.
 async fn revoke_scoped_key(State(app): State<App>, headers: HeaderMap, body: Option<Json<Value>>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let body = body.map(|Json(b)| b).unwrap_or(Value::Null);
     let invalid = || bad_request("invalid_scoped_key", "id is a scoped key id (scoped:<product>/<capability>/smk_…) or a mint id (smk_…)");
     let Some(id) = body["id"].as_str() else { return invalid() };
@@ -243,7 +243,7 @@ async fn revoke_scoped_key(State(app): State<App>, headers: HeaderMap, body: Opt
         Some(Value::String(r)) if r.chars().count() <= 1000 => Some(r.clone()),
         Some(_) => return bad_request("invalid_reason", "reason is a string of at most 1000 characters"),
     };
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let before = s.doc_get(SCOPED_REVOKED, mint).cloned();
     let mut out = Map::new();
     out.insert("id".into(), json!(mint));
@@ -286,11 +286,11 @@ fn unknown_code() -> Response {
 
 /// `GET /v1/auth/device/{code}` — a `nexus auth login` code still waiting for approval.
 async fn lookup_device_code(State(app): State<App>, headers: HeaderMap, Path(code): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let Some(code) = user_code(&code) else { return unknown_code() };
-    let s = app.inner.lock().unwrap();
+    let s = acct.lock().unwrap();
     let Some(created) = s.pending_login(&code) else { return unknown_code() };
     let at = |t: std::time::SystemTime| humantime::format_rfc3339_seconds(t).to_string();
     Json(json!({ "userCode": code, "createdAt": at(created), "expiresAt": at(created + crate::LOGIN_TTL) })).into_response()
@@ -299,9 +299,9 @@ async fn lookup_device_code(State(app): State<App>, headers: HeaderMap, Path(cod
 /// `POST /v1/auth/device/approve` — approve (the default) or deny a waiting `nexus auth login` for
 /// the signed-in person. A code is decided once.
 async fn approve_device_code(State(app): State<App>, headers: HeaderMap, body: Option<Json<Value>>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let body = body.map(|Json(b)| b).unwrap_or(Value::Null);
     let Some(code) = body["userCode"].as_str() else {
         return bad_request("invalid_request", "userCode is required");
@@ -312,7 +312,7 @@ async fn approve_device_code(State(app): State<App>, headers: HeaderMap, body: O
         Some(_) => return bad_request("invalid_request", "approve is a boolean"),
     };
     let Some(code) = user_code(code) else { return unknown_code() };
-    if !app.inner.lock().unwrap().decide_login(&code, approve) {
+    if !acct.lock().unwrap().decide_login(&code, approve) {
         return unknown_code();
     }
     Json(json!({ "approved": approve })).into_response()

@@ -29,7 +29,7 @@
 //! reads as `expired` two minutes after its expiry, but a late reply still lands. Requests are
 //! pruned 24 hours after expiry; pairing requests and decisions five minutes after theirs.
 
-use crate::{api_error, authed, bearer, key32, unauthenticated, App, Store};
+use crate::{account, api_error, bearer, key32, unauthenticated, App, Store};
 use axum::{
     body::Bytes,
     extract::{Path, State},
@@ -53,10 +53,6 @@ const PRESENCE: &str = "computers.presence";
 const REQUESTS: &str = "computers.requests";
 const PAIRINGS: &str = "computers.pairing_requests";
 const DECISIONS: &str = "computers.pairing_decisions";
-
-/// The organization and person every token of this server is (see `whoami` in main.rs).
-const TENANT_ID: &str = "local";
-const PERSON_ID: &str = "local-user";
 
 /// Presence lasts at most 45 seconds; a request's admission at most 60.
 const PRESENCE_TTL_MS: i64 = 45_000;
@@ -397,7 +393,10 @@ fn check_scope(app: &App, headers: &HeaderMap, scope: &Scope) -> Result<(), Resp
     let host = headers.get("host").and_then(|h| h.to_str().ok()).unwrap_or_default();
     let ours = g == app.base.trim_end_matches('/')
         || (!host.is_empty() && (g == format!("http://{host}") || g == format!("https://{host}")));
-    if !ours || scope.tenant_id != TENANT_ID || scope.person_id != PERSON_ID {
+    let Some(me) = crate::account_info(app, headers) else {
+        return Err(forbidden("scope_mismatch", "the signed scope is not this Gateway, organization and person"));
+    };
+    if !ours || scope.tenant_id != me.tenant || scope.person_id != me.id {
         return Err(forbidden("scope_mismatch", "the signed scope is not this Gateway, organization and person"));
     }
     Ok(())
@@ -520,11 +519,11 @@ fn not_found_request() -> Response {
 /// `GET /v1/computers` — the signed presence of each computer whose runner device is still
 /// trusted, newest first. Lapsed presence stays listed (clients show it offline) until pruned.
 async fn list_computers(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let now = now_ms();
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     prune(&mut s, now);
     let mut computers: Vec<Value> = s
         .doc_list(PRESENCE)
@@ -540,9 +539,9 @@ async fn list_computers(State(app): State<App>, headers: HeaderMap) -> Response 
 /// trusted device. The runner device of a computer cannot change while it stays trusted, and a
 /// presence cannot go back to an older generation or an earlier issue time.
 async fn publish_presence(State(app): State<App>, Path(id): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if !is_uuid(&id) {
         return bad("invalid_request", "computerId must be a lower-case UUID");
     }
@@ -579,7 +578,7 @@ async fn publish_presence(State(app): State<App>, Path(id): Path<String>, header
     if let Err(r) = check_scope(&app, &headers, &p.scope) {
         return r;
     }
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     prune(&mut s, now);
     if let Err(r) = trusted_signer(&s, &p.runner_device_id, &p.message(), &p.signature) {
         return r;
@@ -607,9 +606,9 @@ async fn publish_presence(State(app): State<App>, Path(id): Path<String>, header
 /// computer's current runner and generation, while the computer is online and enabled. Retrying
 /// the identical envelope returns its current state; another body under the same id is refused.
 async fn submit_request(State(app): State<App>, Path(id): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if !is_uuid(&id) {
         return bad("invalid_request", "computerId must be a lower-case UUID");
     }
@@ -636,7 +635,7 @@ async fn submit_request(State(app): State<App>, Path(id): Path<String>, headers:
     if let Err(r) = check_scope(&app, &headers, &e.scope) {
         return r;
     }
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     prune(&mut s, now);
     // Request ids are immutable: an identical retry reconciles, anything else conflicts.
     if let Some(old) = s.doc_get(REQUESTS, &e.id) {
@@ -682,14 +681,14 @@ async fn submit_request(State(app): State<App>, Path(id): Path<String>, headers:
 
 /// `GET /v1/computers/{computerId}/requests/inbox` — up to 20 queued requests, oldest first.
 async fn inbox(State(app): State<App>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if !is_uuid(&id) {
         return bad("invalid_request", "computerId must be a lower-case UUID");
     }
     let now = now_ms();
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     prune(&mut s, now);
     if s.doc_get(PRESENCE, &id).is_none() {
         return missing("computer_not_found", "no such computer");
@@ -706,14 +705,14 @@ async fn inbox(State(app): State<App>, Path(id): Path<String>, headers: HeaderMa
 
 /// `GET /v1/computers/{computerId}/requests/{id}` — a request's current state and reply.
 async fn get_request(State(app): State<App>, Path((computer, id)): Path<(String, String)>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if !is_uuid(&computer) || !is_uuid(&id) {
         return bad("invalid_request", "ids must be lower-case UUIDs");
     }
     let now = now_ms();
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     prune(&mut s, now);
     match find_request(&s, &computer, &id) {
         Some(doc) => Json(request_view(&doc, now)).into_response(),
@@ -729,9 +728,9 @@ async fn claim(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if !is_uuid(&computer) || !is_uuid(&id) {
         return bad("invalid_request", "ids must be lower-case UUIDs");
     }
@@ -743,7 +742,7 @@ async fn claim(
         return bad("invalid_request", "malformed claim");
     }
     let now = now_ms();
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     prune(&mut s, now);
     let Some(mut doc) = find_request(&s, &computer, &id) else {
         return not_found_request();
@@ -779,9 +778,9 @@ async fn reply(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if !is_uuid(&computer) || !is_uuid(&id) {
         return bad("invalid_request", "ids must be lower-case UUIDs");
     }
@@ -805,7 +804,7 @@ async fn reply(
         return resp;
     }
     let now = now_ms();
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     prune(&mut s, now);
     let Some(mut doc) = find_request(&s, &computer, &id) else {
         return not_found_request();
@@ -898,9 +897,9 @@ fn snapshot(s: &Store, now: i64) -> HashMap<String, (&'static str, Value)> {
 /// A `: keep-alive` comment every 15 s, after the token is checked again; the stream ends if it
 /// was revoked or the stream falls behind.
 async fn stream(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let token = bearer(&headers).unwrap_or_default().to_string();
     if STREAMS.fetch_add(1, Ordering::SeqCst) >= MAX_STREAMS {
         STREAMS.fetch_sub(1, Ordering::SeqCst);
@@ -910,7 +909,7 @@ async fn stream(State(app): State<App>, headers: HeaderMap) -> Response {
     let (tx, rx) = tokio::sync::mpsc::channel::<Event>(64);
     let mut wake = changes().subscribe();
     let mut last = {
-        let s = app.inner.lock().unwrap();
+        let s = acct.lock().unwrap();
         snapshot(&s, now_ms())
     };
     tokio::spawn(async move {
@@ -923,7 +922,7 @@ async fn stream(State(app): State<App>, headers: HeaderMap) -> Response {
                 woke = wake.recv() => if woke.is_err() { return }, // fell behind, or shutting down
                 _ = rescan.tick() => {}
                 _ = keep.tick() => {
-                    if !app.inner.lock().unwrap().has_token(&token) {
+                    if !acct.lock().unwrap().has_token(&token) {
                         return;
                     }
                     if tx.send(Event::default().comment("keep-alive")).await.is_err() {
@@ -933,7 +932,7 @@ async fn stream(State(app): State<App>, headers: HeaderMap) -> Response {
                 }
             }
             let current = {
-                let s = app.inner.lock().unwrap();
+                let s = acct.lock().unwrap();
                 snapshot(&s, now_ms())
             };
             let mut news: Vec<(&String, &(&str, Value))> =
@@ -975,9 +974,9 @@ fn pairing_view(doc: &Value, decision: Option<&Value>) -> Value {
 /// proof to the inviting device. The sender may be pending (that is how it joins) but not
 /// revoked. Retrying the identical envelope reads the outcome.
 async fn submit_pairing(State(app): State<App>, Path(inviter): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if !is_device_id(&inviter) {
         return bad("invalid_request", "malformed inviter device id");
     }
@@ -1004,7 +1003,7 @@ async fn submit_pairing(State(app): State<App>, Path(inviter): Path<String>, hea
     if let Err(r) = check_scope(&app, &headers, &e.scope) {
         return r;
     }
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     prune(&mut s, now);
     if !device(&s, &inviter).is_some_and(|d| !is_revoked(d)) {
         return missing("device_not_found", "no such inviting device");
@@ -1052,14 +1051,14 @@ async fn submit_pairing(State(app): State<App>, Path(inviter): Path<String>, hea
 /// `GET /v1/devices/{inviterDeviceId}/pairing-requests` — the relay for one inviting device:
 /// pending requests first, then the oldest, at most 20.
 async fn list_pairings(State(app): State<App>, Path(inviter): Path<String>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if !is_device_id(&inviter) {
         return bad("invalid_request", "malformed inviter device id");
     }
     let now = now_ms();
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     prune(&mut s, now);
     if device(&s, &inviter).is_none() {
         return missing("device_not_found", "no such device");
@@ -1089,9 +1088,9 @@ async fn finish_pairing(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if !is_device_id(&inviter) || !is_uuid(&id) {
         return bad("invalid_request", "malformed device or request id");
     }
@@ -1105,7 +1104,7 @@ async fn finish_pairing(
     };
     let now = now_ms();
     let Some(d) = decision else {
-        let mut s = app.inner.lock().unwrap();
+        let mut s = acct.lock().unwrap();
         prune(&mut s, now);
         let found = s.doc_get(PAIRINGS, &id).filter(|d| d["envelope"]["inviterDeviceId"] == inviter.as_str()).cloned();
         let Some(mut doc) = found else {
@@ -1134,7 +1133,7 @@ async fn finish_pairing(
     if let Err(r) = check_scope(&app, &headers, &d.scope) {
         return r;
     }
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     prune(&mut s, now);
     let Some(signer) = device(&s, &inviter) else {
         return missing("device_not_found", "no such inviting device");

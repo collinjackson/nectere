@@ -3,8 +3,8 @@
 //! (`If-Match: <version>` replaces, `If-None-Match: *` creates). Versions come from one counter per
 //! person, so they never repeat, also after a delete.
 
-use super::{bad, docs, etag, if_match, json_object, now, only_fields, PERSON};
-use crate::{api_error, authed, unauthenticated, App, Store};
+use super::{bad, docs, etag, if_match, json_object, now, only_fields};
+use crate::{account, api_error, unauthenticated, App, Store};
 use axum::{
     body::Bytes,
     extract::{Path, Query, State},
@@ -20,7 +20,7 @@ use std::collections::HashMap;
 /// in key byte order).
 const ROWS: &str = "agents.memory";
 /// The person's version counter.
-const COUNTER: (&str, &str) = ("agents.memory_counter", PERSON);
+const COUNTER: (&str, &str) = ("agents.memory_counter", "me");
 const MAX_VALUE: usize = 256 * 1024;
 const MAX_ROWS: usize = 1000;
 const MAX_TOTAL: usize = 8 * 1024 * 1024;
@@ -103,9 +103,9 @@ async fn list(
     Path(collection): Path<String>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if let Err(r) = check_collection(&collection) {
         return r;
     }
@@ -116,7 +116,7 @@ async fn list(
             return api_error(StatusCode::BAD_REQUEST, "agent_memory_limit_invalid", "limit is 1 to 1000")
         }
     };
-    let s = app.inner.lock().unwrap();
+    let s = acct.lock().unwrap();
     let mut keys: Vec<Value> = rows_after(&s, &collection, q.get("after").map(String::as_str))
         .take(limit + 1)
         .map(|r| json!({ "key": r["key"], "version": r["version"], "updatedAt": r["updatedAt"] }))
@@ -132,13 +132,13 @@ async fn list(
 
 /// `GET /v1/agents/memory/{collection}/{key}` — the sealed value and its version (also the `ETag`).
 async fn read(State(app): State<App>, headers: HeaderMap, Path((collection, key)): Path<(String, String)>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if let Err(r) = check_collection(&collection).and_then(|_| check_key(&key)) {
         return r;
     }
-    let s = app.inner.lock().unwrap();
+    let s = acct.lock().unwrap();
     match s.doc_get(ROWS, &row_id(&collection, &key)) {
         Some(row) => {
             let mut resp = Json(row.clone()).into_response();
@@ -156,9 +156,9 @@ async fn write(
     Path((collection, key)): Path<(String, String)>,
     body: Bytes,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if let Err(r) = check_collection(&collection).and_then(|_| check_key(&key)) {
         return r;
     }
@@ -200,7 +200,7 @@ async fn write(
         return api_error(StatusCode::PAYLOAD_TOO_LARGE, "agent_memory_value_too_large", "a value is at most 256 KiB");
     }
     let id = row_id(&collection, &key);
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let current = s.doc_get(ROWS, &id);
     match (current, expected) {
         (Some(_), None) => return conflict(),
@@ -236,9 +236,9 @@ async fn write(
 
 /// `DELETE /v1/agents/memory/{collection}/{key}` — with `If-Match`, only at that version.
 async fn remove(State(app): State<App>, headers: HeaderMap, Path((collection, key)): Path<(String, String)>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if let Err(r) = check_collection(&collection).and_then(|_| check_key(&key)) {
         return r;
     }
@@ -247,7 +247,7 @@ async fn remove(State(app): State<App>, headers: HeaderMap, Path((collection, ke
         other => other.flatten(),
     };
     let id = row_id(&collection, &key);
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let version = match (s.doc_get(ROWS, &id).and_then(|r| r["version"].as_u64()), expected) {
         (None, None) => return not_found(),
         (None, Some(_)) => return conflict(),
@@ -260,10 +260,10 @@ async fn remove(State(app): State<App>, headers: HeaderMap, Path((collection, ke
 
 /// `DELETE /v1/agents/memory` — every row of the person. The version counter stays.
 async fn clear(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let mut s = app.inner.lock().unwrap();
+    };
+    let mut s = acct.lock().unwrap();
     let ids: Vec<String> = docs(&s, ROWS).map(|(id, _)| id.clone()).collect();
     for id in &ids {
         s.doc_delete(ROWS, id);

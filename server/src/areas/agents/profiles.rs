@@ -3,8 +3,8 @@
 //! nectere has no connectors, so a profile's `tools` can only be null (every tool the agent's link
 //! holds) or empty.
 
-use super::{bad, docs, json_object, now, unknown_team, PERSON};
-use crate::{api_error, authed, unauthenticated, App};
+use super::{bad, docs, json_object, now, unknown_team};
+use crate::{account, api_error, unauthenticated, App};
 use axum::{
     body::Bytes,
     extract::{Path, State},
@@ -208,18 +208,18 @@ fn apply(p: &mut Map<String, Value>, body: &Map<String, Value>) -> Result<(), Re
     Ok(())
 }
 
-fn find(app: &App, id: &str) -> Option<Value> {
-    let s = app.inner.lock().unwrap();
-    s.doc_get(PROFILES, id).filter(|p| p["ownerId"] == PERSON).cloned()
+fn find(acct: &std::sync::Arc<std::sync::Mutex<crate::Store>>, id: &str) -> Option<Value> {
+    let s = acct.lock().unwrap();
+    s.doc_get(PROFILES, id).filter(|p| p["ownerId"] == s.person()).cloned()
 }
 
 /// `GET /v1/agents/profiles` — by name.
 async fn list(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let s = app.inner.lock().unwrap();
-    let mut data: Vec<Value> = docs(&s, PROFILES).map(|(_, p)| p.clone()).filter(|p| p["ownerId"] == PERSON).collect();
+    };
+    let s = acct.lock().unwrap();
+    let mut data: Vec<Value> = docs(&s, PROFILES).map(|(_, p)| p.clone()).filter(|p| p["ownerId"] == s.person()).collect();
     data.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     Json(json!({ "data": data })).into_response()
 }
@@ -227,9 +227,9 @@ async fn list(State(app): State<App>, headers: HeaderMap) -> Response {
 /// `POST /v1/agents/profiles` — the person's own agent (one per owner). A `team` is unknown: there
 /// are no teams.
 async fn create(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let body = match json_object(&body) {
         Ok(b) => b,
         Err(r) => return r,
@@ -261,8 +261,8 @@ async fn create(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Resp
     if let Err(r) = apply(&mut p, &body) {
         return r;
     }
-    let mut s = app.inner.lock().unwrap();
-    if docs(&s, PROFILES).any(|(_, x)| x["owner"] == "person" && x["ownerId"] == PERSON) {
+    let mut s = acct.lock().unwrap();
+    if docs(&s, PROFILES).any(|(_, x)| x["owner"] == "person" && x["ownerId"] == s.person()) {
         return api_error(StatusCode::CONFLICT, "agent_profile_exists", "you have a personal agent already; change it with PUT");
     }
     let id = format!("agp_{}", uuid::Uuid::new_v4().simple());
@@ -270,8 +270,8 @@ async fn create(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Resp
     for (k, v) in [
         ("id", json!(id)),
         ("owner", json!("person")),
-        ("ownerId", json!(PERSON)),
-        ("createdBy", json!(PERSON)),
+        ("ownerId", json!(s.person())),
+        ("createdBy", json!(s.person())),
         ("createdAt", json!(stamp)),
         ("updatedAt", json!(stamp)),
     ] {
@@ -284,10 +284,10 @@ async fn create(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Resp
 
 /// `GET /v1/agents/profiles/{id}`.
 async fn read(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    match find(&app, &id) {
+    };
+    match find(&acct, &id) {
         Some(p) => Json(p).into_response(),
         None => not_found(),
     }
@@ -296,9 +296,9 @@ async fn read(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>
 /// `PUT /v1/agents/profiles/{id}` — replaces every field but the owner; a personality field left
 /// out keeps its value.
 async fn replace(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, body: Bytes) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let body = match json_object(&body) {
         Ok(b) => b,
         Err(r) => return r,
@@ -309,13 +309,13 @@ async fn replace(State(app): State<App>, headers: HeaderMap, Path(id): Path<Stri
     if let Some(missing) = FIELDS.iter().find(|f| !body.contains_key(**f)) {
         return bad(&format!("{missing} is required (it may be null where the field allows)"));
     }
-    let Some(Value::Object(mut p)) = find(&app, &id) else { return not_found() };
+    let Some(Value::Object(mut p)) = find(&acct, &id) else { return not_found() };
     if let Err(r) = apply(&mut p, &body) {
         return r;
     }
     p.insert("updatedAt".into(), json!(now()));
     let p = Value::Object(p);
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     // Gone while we checked: do not bring it back.
     if s.doc_get(PROFILES, &id).is_none() {
         return not_found();
@@ -326,12 +326,12 @@ async fn replace(State(app): State<App>, headers: HeaderMap, Path(id): Path<Stri
 
 /// `DELETE /v1/agents/profiles/{id}`.
 async fn remove(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    if find(&app, &id).is_none() {
+    };
+    if find(&acct, &id).is_none() {
         return not_found();
     }
-    app.inner.lock().unwrap().doc_delete(PROFILES, &id);
+    acct.lock().unwrap().doc_delete(PROFILES, &id);
     StatusCode::NO_CONTENT.into_response()
 }

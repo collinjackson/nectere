@@ -138,9 +138,27 @@ pub fn start(port: u16) -> (Server, Checker) {
         std::thread::sleep(Duration::from_millis(25));
     }
     let mut c = Checker { spec: contract(), http, base, token: None, failures: vec![], checked: 0 };
-    let (_, signup) = c.call("post", "/v1/tenants", "/v1/tenants", Some(json!({ "name": "Test", "email": "you@localhost" })));
-    c.token = Some(signup["apiKey"].as_str().expect("api key").to_string());
+    c.token = Some(sign_in(&mut c));
     (srv, c)
+}
+
+/// Signs in with the device flow, which the test server auto-approves as its owner (person
+/// `local-user`, organization `local`); returns the token.
+pub fn sign_in(c: &mut Checker) -> String {
+    let (_, da) = c.call("post", "/v1/auth/device", "/v1/auth/device", Some(json!({ "client_id": "test" })));
+    let (_, tok) = c.call(
+        "post",
+        "/v1/auth/token",
+        "/v1/auth/token",
+        Some(json!({ "device_code": da["device_code"], "grant_type": "urn:ietf:params:oauth:grant-type:device_code" })),
+    );
+    tok["access_token"].as_str().expect("access token").to_string()
+}
+
+/// Signs up a new account (`POST /v1/tenants`); returns its API key.
+pub fn sign_up(c: &mut Checker, name: &str) -> String {
+    let (_, signup) = c.call("post", "/v1/tenants", "/v1/tenants", Some(json!({ "name": name, "email": format!("{name}@example.test") })));
+    signup["apiKey"].as_str().expect("api key").to_string()
 }
 
 /// Registers a device with fresh keys; returns its id and key. The first device is trusted.

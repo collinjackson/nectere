@@ -19,7 +19,7 @@
 //! trusted in stored state (and is a `device`, since recovery keys never sign), and a revoked holder
 //! stays revoked. nectere has one person (`local-user`) in one organization (`local`), its owner.
 
-use crate::{api_error, authed, key32, sync, unauthenticated, App, Store};
+use crate::{account, api_error, key32, sync, unauthenticated, App, Store};
 use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
@@ -32,8 +32,6 @@ use nectere_crypto::e2e;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-const PERSON: &str = "local-user";
-const ORG: &str = "local";
 
 const ORG_KEYS: &str = "devices.org_recovery_keys";
 const ORG_THREAD_KEYS: &str = "devices.org_thread_keys";
@@ -198,9 +196,9 @@ fn revoke_holder(s: &mut Store, id: &str, stamp: &str) -> Option<Value> {
 
 /// `POST /v1/devices/{id}/revoke`.
 async fn revoke(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let Ok(message) = e2e::revocation_message(&id) else {
         return bad("the device id is malformed");
     };
@@ -211,7 +209,7 @@ async fn revoke(State(app): State<App>, headers: HeaderMap, Path(id): Path<Strin
     let Some(revoker_id) = body["revokerDeviceId"].as_str() else {
         return bad("revokerDeviceId is required");
     };
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let Some(target) = device(&s, &id) else {
         return api_error(StatusCode::NOT_FOUND, "device_not_found", "not your device");
     };
@@ -267,10 +265,10 @@ fn same_bytes(a: &[u8], b: &[u8]) -> bool {
 /// `POST /v1/devices/recover/challenge` — one challenge per trusted recovery key.
 async fn recover_challenge(State(app): State<App>, headers: HeaderMap) -> Response {
     use ring::rand::SecureRandom;
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let mut s = app.inner.lock().unwrap();
+    };
+    let mut s = acct.lock().unwrap();
     let keys: Vec<Value> =
         s.devices.iter().filter(|d| is_recovery_key(d) && d["state"] == "trusted").cloned().collect();
     if keys.is_empty() {
@@ -281,7 +279,7 @@ async fn recover_challenge(State(app): State<App>, headers: HeaderMap) -> Respon
         );
     }
     let t = unix_now();
-    let state = s.doc_get(RECOVER, PERSON).cloned().unwrap_or_else(|| json!({}));
+    let state = s.doc_get(RECOVER, "me").cloned().unwrap_or_else(|| json!({}));
     let mut issued: Vec<u64> =
         state["issued"].as_array().into_iter().flatten().filter_map(Value::as_u64).filter(|i| i + 3600 > t).collect();
     if issued.len() >= CHALLENGES_PER_HOUR {
@@ -293,7 +291,7 @@ async fn recover_challenge(State(app): State<App>, headers: HeaderMap) -> Respon
         let id = k["id"].as_str().unwrap_or_default();
         let mut challenge = [0u8; e2e::RECOVER_CHALLENGE_LEN];
         let (Some(key), Ok(info), Ok(())) =
-            (key32(k["encryptionKey"].as_str()), e2e::recover_challenge_info(PERSON, id), rng.fill(&mut challenge))
+            (key32(k["encryptionKey"].as_str()), e2e::recover_challenge_info(s.person(), id), rng.fill(&mut challenge))
         else {
             continue;
         };
@@ -307,7 +305,7 @@ async fn recover_challenge(State(app): State<App>, headers: HeaderMap) -> Respon
     let expires = t + CHALLENGE_SECS;
     issued.push(t);
     // New challenges replace the open ones.
-    s.doc_put(RECOVER, PERSON, json!({ "issued": issued, "open": open, "expires": expires }));
+    s.doc_put(RECOVER, "me", json!({ "issued": issued, "open": open, "expires": expires }));
     let expires_at =
         humantime::format_rfc3339_seconds(std::time::UNIX_EPOCH + std::time::Duration::from_secs(expires)).to_string();
     (StatusCode::CREATED, Json(json!({ "challenges": challenges, "expiresAt": expires_at }))).into_response()
@@ -316,9 +314,9 @@ async fn recover_challenge(State(app): State<App>, headers: HeaderMap) -> Respon
 /// `POST /v1/devices/recover` — with an opened challenge, revoke every device and register this one
 /// as the new root. Recovery keys stay trusted, with their copies.
 async fn recover(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let name = body["name"].as_str().unwrap_or_default();
     if !(1..=64).contains(&name.chars().count()) || name.chars().any(char::is_control) {
         return bad("name must be 1 to 64 characters, none a control character");
@@ -338,11 +336,11 @@ async fn recover(State(app): State<App>, headers: HeaderMap, Json(body): Json<Va
             None => return bad("challenge must be 32 bytes in base64url without padding"),
         },
     };
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     // The challenges are tried once: close them all, right or wrong.
-    let state = s.doc_get(RECOVER, PERSON).cloned().unwrap_or_else(|| json!({}));
+    let state = s.doc_get(RECOVER, "me").cloned().unwrap_or_else(|| json!({}));
     if state.get("open").is_some() {
-        s.doc_put(RECOVER, PERSON, json!({ "issued": state["issued"], "open": {}, "expires": 0 }));
+        s.doc_put(RECOVER, "me", json!({ "issued": state["issued"], "open": {}, "expires": 0 }));
     }
     let expected = state["open"][holder].as_str().unwrap_or_default();
     let live = state["expires"].as_u64().is_some_and(|e| unix_now() <= e);
@@ -401,9 +399,9 @@ async fn device_keys(
     Path(id): Path<String>,
     Query(q): Query<PageQuery>,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let limit = match q.limit.as_deref().map(str::parse::<usize>) {
         None => 100,
         Some(Ok(l)) if (1..=500).contains(&l) => l,
@@ -416,7 +414,7 @@ async fn device_keys(
             _ => return bad("after must be {threadId}:{keyVersion}"),
         },
     };
-    let s = app.inner.lock().unwrap();
+    let s = acct.lock().unwrap();
     match device(&s, &id) {
         None => return api_error(StatusCode::NOT_FOUND, "device_not_found", "not your device"),
         Some(d) if d["state"] != "trusted" => {
@@ -443,13 +441,13 @@ async fn device_keys(
 
 /// `GET /v1/orgs/members/{userId}/holders` — trusted and revoked holders, oldest first.
 async fn member_holders(State(app): State<App>, headers: HeaderMap, Path(user): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    if user != PERSON {
+    };
+    let s = acct.lock().unwrap();
+    if user != s.person() {
         return api_error(StatusCode::NOT_FOUND, "member_not_found", "not a member of this organization");
     }
-    let s = app.inner.lock().unwrap();
     let current = current_team_key(&s);
     let epoch = current.as_ref().and_then(|k| k["epoch"].as_i64());
     let holders: Vec<Value> = s
@@ -468,7 +466,7 @@ async fn member_holders(State(app): State<App>, headers: HeaderMap, Path(user): 
         })
         .collect();
     Json(json!({
-        "personId": PERSON,
+        "personId": s.person(),
         "teamKeyId": current.as_ref().map(|k| k["id"].clone()).unwrap_or(Value::Null),
         "epoch": epoch,
         "holders": holders,
@@ -498,22 +496,23 @@ fn org_key_state(s: &Store) -> Value {
 
 /// `GET /v1/orgs/recovery-key`.
 async fn get_org_key(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    Json(org_key_state(&app.inner.lock().unwrap())).into_response()
+    };
+    let s = acct.lock().unwrap();
+    Json(org_key_state(&s)).into_response()
 }
 
 /// `PUT /v1/orgs/recovery-key` — register or replace (the old key is kept, replaced).
 async fn put_org_key(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let Some(key) = key43(body["encryptionKey"].as_str()) else {
         return bad("encryptionKey must be 32 bytes in base64url without padding");
     };
     let text = e2e::b64u(&key);
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let current = current_org_key(&s);
     if current.as_ref().is_some_and(|k| k["encryptionKey"] == text.as_str()) {
         return Json(org_key_state(&s)).into_response();
@@ -527,7 +526,7 @@ async fn put_org_key(State(app): State<App>, headers: HeaderMap, Json(body): Jso
     let id = format!("ork_{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
     let doc = json!({
         "id": id, "encryptionKey": text, "fingerprint": e2e::org_key_fingerprint(&key),
-        "registeredBy": PERSON, "createdAt": stamp, "replacedAt": Value::Null,
+        "registeredBy": s.person(), "createdAt": stamp, "replacedAt": Value::Null,
     });
     s.doc_put(ORG_KEYS, &id, doc);
     eprintln!("    org.recovery_key_changed: {id}");
@@ -536,10 +535,10 @@ async fn put_org_key(State(app): State<App>, headers: HeaderMap, Json(body): Jso
 
 /// `GET /v1/orgs/recovery-key/coverage` — counts only.
 async fn org_key_coverage(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let s = app.inner.lock().unwrap();
+    };
+    let s = acct.lock().unwrap();
     let Some(key) = current_org_key(&s) else {
         return Json(json!({ "keyId": null, "members": [] })).into_response();
     };
@@ -559,7 +558,7 @@ async fn org_key_coverage(State(app): State<App>, headers: HeaderMap) -> Respons
     Json(json!({
         "keyId": key["id"],
         "members": [{
-            "personId": PERSON, "threads": threads.len(), "lockedThreads": locked.len(),
+            "personId": s.person(), "threads": threads.len(), "lockedThreads": locked.len(),
             "confirmed": !locked.is_empty(), "lastLockedAt": last,
         }],
     }))
@@ -615,10 +614,10 @@ async fn put_org_thread_key(
     Path(thread): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let mut s = app.inner.lock().unwrap();
+    };
+    let mut s = acct.lock().unwrap();
     let copy = match thread_copy(&s, &thread, &body) {
         Ok(c) => c,
         Err(r) => return r,
@@ -644,7 +643,7 @@ async fn put_org_thread_key(
     let stored = s.doc_get(ORG_THREAD_KEYS, &id).is_none();
     if stored {
         let doc = json!({
-            "threadId": thread, "keyVersion": copy.version, "orgKeyId": org_key_id, "personId": PERSON,
+            "threadId": thread, "keyVersion": copy.version, "orgKeyId": org_key_id, "personId": s.person(),
             "lockedKey": copy.locked, "senderDeviceId": copy.sender, "signature": copy.signature_text,
             "createdAt": now(),
         });
@@ -685,14 +684,14 @@ fn readable_thread(s: &Store, thread: &str) -> Checked<()> {
 
 /// `GET /v1/threads/{threadId}/org-keys` — for an auditor; the single person is the owner.
 async fn list_org_thread_keys(State(app): State<App>, headers: HeaderMap, Path(thread): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let s = app.inner.lock().unwrap();
+    };
+    let s = acct.lock().unwrap();
     if let Err(r) = readable_thread(&s, &thread) {
         return r;
     }
-    eprintln!("    synced_session.audit_read: thread {thread} of {PERSON}");
+    eprintln!("    synced_session.audit_read: thread {thread} of {}", s.person());
     Json(json!({ "threadId": thread, "keys": copies_for(&s, ORG_THREAD_KEYS, &thread) })).into_response()
 }
 
@@ -724,10 +723,10 @@ struct HolderQuery {
 
 /// `GET /v1/orgs/team-key?holder=` — the newest epoch, and the holder's copies of every epoch.
 async fn get_team_key(State(app): State<App>, headers: HeaderMap, Query(q): Query<HolderQuery>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let s = app.inner.lock().unwrap();
+    };
+    let s = acct.lock().unwrap();
     let copies: Vec<Value> = match q.holder.as_deref() {
         None => vec![],
         Some(h) => {
@@ -776,7 +775,7 @@ fn team_copies(
             }
         };
         trusted_holder(s, holder, "holder_not_found")?;
-        let ok = e2e::team_key_message(ORG, epoch as i32, holder, &locked_bytes)
+        let ok = e2e::team_key_message(s.tenant(), epoch as i32, holder, &locked_bytes)
             .is_ok_and(|m| e2e::verify(sender_key, &m, &sig));
         if !ok {
             return Err(invalid_signature(&format!("the copy for {holder}")));
@@ -796,9 +795,9 @@ fn team_copies(
 
 /// `POST /v1/orgs/team-key` — the next epoch, one at a time.
 async fn create_team_key(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let Some(epoch) = body["epoch"].as_i64().filter(|e| (1..=i64::from(i32::MAX)).contains(e)) else {
         return bad("epoch must be a whole number of at least 1");
     };
@@ -813,7 +812,7 @@ async fn create_team_key(State(app): State<App>, headers: HeaderMap, Json(body):
     let Some(sender) = body["senderDeviceId"].as_str() else {
         return bad("senderDeviceId is required");
     };
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let sender_key = match signer(&s, sender) {
         Ok(k) => k,
         Err(r) => return r,
@@ -836,7 +835,7 @@ async fn create_team_key(State(app): State<App>, headers: HeaderMap, Json(body):
         Err(r) => return r,
     };
     let k = json!({
-        "id": id, "epoch": epoch, "encryptionKey": e2e::b64u(&key), "createdBy": PERSON,
+        "id": id, "epoch": epoch, "encryptionKey": e2e::b64u(&key), "createdBy": s.person(),
         "createdAt": now(), "retiredAt": null, "retiredReason": null,
     });
     s.doc_put(TEAM_KEYS, &team_key_doc_id(epoch), k.clone());
@@ -850,16 +849,16 @@ async fn create_team_key(State(app): State<App>, headers: HeaderMap, Json(body):
 
 /// `PUT /v1/orgs/team-key/copies` — hand epochs the sender holds to trusted holders.
 async fn put_team_copies(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let Some(copies) = body["copies"].as_array().filter(|a| (1..=500).contains(&a.len())) else {
         return bad("copies must hold 1 to 500 copies");
     };
     let Some(sender) = body["senderDeviceId"].as_str() else {
         return bad("senderDeviceId is required");
     };
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let sender_key = match signer(&s, sender) {
         Ok(k) => k,
         Err(r) => return r,
@@ -887,10 +886,10 @@ async fn put_team_thread_key(
     Path(thread): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let mut s = app.inner.lock().unwrap();
+    };
+    let mut s = acct.lock().unwrap();
     let copy = match thread_copy(&s, &thread, &body) {
         Ok(c) => c,
         Err(r) => return r,
@@ -913,7 +912,7 @@ async fn put_team_thread_key(
     let stored = s.doc_get(TEAM_THREAD_KEYS, &id).is_none();
     if stored {
         let doc = json!({
-            "threadId": thread, "keyVersion": copy.version, "teamKeyId": team_key_id, "personId": PERSON,
+            "threadId": thread, "keyVersion": copy.version, "teamKeyId": team_key_id, "personId": s.person(),
             "lockedKey": copy.locked, "senderDeviceId": copy.sender, "signature": copy.signature_text,
             "createdAt": now(),
         });
@@ -925,10 +924,10 @@ async fn put_team_thread_key(
 
 /// `GET /v1/threads/{threadId}/team-keys`.
 async fn list_team_thread_keys(State(app): State<App>, headers: HeaderMap, Path(thread): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let s = app.inner.lock().unwrap();
+    };
+    let s = acct.lock().unwrap();
     if let Err(r) = readable_thread(&s, &thread) {
         return r;
     }

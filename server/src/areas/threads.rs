@@ -13,7 +13,7 @@
 //!   watches the in-memory store on a short interval; presence is relayed in memory, never stored.
 //! - `POST /v1/threads/{threadId}/presence`: relayed to the thread's live streams.
 
-use crate::{api_error, authed, bearer, sync, unauthenticated, App, Store};
+use crate::{account, api_error, bearer, sync, unauthenticated, App, Store};
 use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
@@ -105,13 +105,13 @@ fn live_thread(s: &Store, id: &str, gone: bool) -> Result<(), Response> {
 
 /// `DELETE /v1/threads/{threadId}` — the thread's events and every locked copy of its key.
 async fn delete_thread(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if !valid_id(&id) {
         return not_found();
     }
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let removed = sync::remove_thread(&mut s, &id);
     crate::areas::devices::drop_thread_copies(&mut s, &id);
     if removed.is_none() && !is_deleted(&s, &id) {
@@ -138,9 +138,9 @@ async fn delete_thread(State(app): State<App>, headers: HeaderMap, Path(id): Pat
 
 /// `PUT /v1/threads/{threadId}/private` — `{"private": true|false}`.
 async fn set_private(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, body: Option<Json<Value>>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let flag = match body.map(|Json(b)| b) {
         Some(Value::Object(o)) if o.len() == 1 => o.get("private").and_then(Value::as_bool),
         _ => None,
@@ -148,7 +148,7 @@ async fn set_private(State(app): State<App>, headers: HeaderMap, Path(id): Path<
     let Some(flag) = flag else {
         return bad_request("the body is {\"private\": true|false}");
     };
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     if let Err(r) = live_thread(&s, &id, true) {
         return r;
     }
@@ -166,10 +166,10 @@ async fn set_private(State(app): State<App>, headers: HeaderMap, Path(id): Path<
 /// `PUT` and `DELETE /v1/threads/{threadId}/follow` — nobody follows their own thread, and on
 /// nectere every thread is the caller's own.
 async fn follow(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let s = app.inner.lock().unwrap();
+    };
+    let s = acct.lock().unwrap();
     if let Err(r) = live_thread(&s, &id, false) {
         return r;
     }
@@ -222,14 +222,14 @@ fn before_cursor(q: &HashMap<String, String>) -> Result<Option<i64>, Response> {
 
 /// `GET /v1/threads/{threadId}/answer-ratings` — your ratings on your thread, newest answer first.
 async fn list_ratings(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let before = match before_cursor(&q) {
         Ok(b) => b,
         Err(r) => return r,
     };
-    let s = app.inner.lock().unwrap();
+    let s = acct.lock().unwrap();
     if let Err(r) = live_thread(&s, &id, true) {
         return r;
     }
@@ -239,14 +239,14 @@ async fn list_ratings(State(app): State<App>, headers: HeaderMap, Path(id): Path
 /// `GET /v1/threads/{threadId}/org-answer-ratings` — the ratings shared with the organization, for
 /// its owner (the one person). nectere keeps no audit log to record the read in.
 async fn list_org_ratings(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let before = match before_cursor(&q) {
         Ok(b) => b,
         Err(r) => return r,
     };
-    let s = app.inner.lock().unwrap();
+    let s = acct.lock().unwrap();
     if let Err(r) = live_thread(&s, &id, false) {
         return r;
     }
@@ -261,9 +261,9 @@ async fn set_rating(
     Path((id, seq)): Path<(String, String)>,
     body: Option<Json<Value>>,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let seq = match seq.parse::<i64>() {
         Ok(n) if seq.len() <= 16 && seq.bytes().all(|b| b.is_ascii_digit()) && n <= MAX_SEQ => n,
         _ => return bad_request("answerSeq is a decimal event number"),
@@ -294,7 +294,7 @@ async fn set_rating(
     let Some(expected) = body.get("expectedVersion").and_then(Value::as_i64).filter(|v| (0..=MAX_SEQ).contains(v)) else {
         return bad_request("expectedVersion is the version read, 0 for none");
     };
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     if let Err(r) = live_thread(&s, &id, true) {
         return r;
     }
@@ -352,7 +352,8 @@ impl Drop for Watching {
 }
 
 struct Watch {
-    app: App,
+    /// the store of the account that opened the stream
+    acct: std::sync::Arc<std::sync::Mutex<crate::Store>>,
     id: String,
     token: String,
     sent: i64,
@@ -375,7 +376,7 @@ async fn next_event(mut w: Watch) -> Option<(Result<Event, std::convert::Infalli
     }
     loop {
         let seen = {
-            let s = w.app.inner.lock().unwrap();
+            let s = w.acct.lock().unwrap();
             if !s.has_token(&w.token) {
                 Seen::Gone
             } else if is_deleted(&s, &w.id) {
@@ -415,9 +416,9 @@ async fn next_event(mut w: Watch) -> Option<(Result<Event, std::convert::Infalli
 /// look at the store, and the stream ends once it is revoked. `commands=true` is accepted, but
 /// nectere sends no `commands`/`command` events here (remote control is `areas/control.rs`).
 async fn stream(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, Query(q): Query<HashMap<String, String>>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let after = match q.get("after").map(|a| a.parse::<i64>()) {
         None => -1,
         Some(Ok(a)) if a >= -1 => a,
@@ -427,7 +428,7 @@ async fn stream(State(app): State<App>, headers: HeaderMap, Path(id): Path<Strin
         return bad_request("commands is true or false");
     }
     {
-        let s = app.inner.lock().unwrap();
+        let s = acct.lock().unwrap();
         if let Err(r) = live_thread(&s, &id, true) {
             return r;
         }
@@ -445,7 +446,7 @@ async fn stream(State(app): State<App>, headers: HeaderMap, Path(id): Path<Strin
         tx.subscribe()
     };
     let w = Watch {
-        app: app.clone(),
+        acct: acct.clone(),
         token: bearer(&headers).unwrap_or_default().to_string(),
         sent: after,
         rx,
@@ -462,9 +463,9 @@ async fn stream(State(app): State<App>, headers: HeaderMap, Path(id): Path<Strin
 /// `POST /v1/threads/{threadId}/presence` — `{client, seq, leave}`, relayed to the thread's streams
 /// as a `presence` event naming the caller. Never stored.
 async fn presence(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, body: Option<Json<Value>>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let bad = || bad_request("the body is {\"client\", \"seq\", \"leave\"}: client is 1 to 64 letters, digits, - or _, and seq 0 or more");
     let Some(Json(Value::Object(body))) = body else { return bad() };
     if body.keys().any(|k| !["client", "seq", "leave"].contains(&k.as_str())) {
@@ -487,14 +488,15 @@ async fn presence(State(app): State<App>, headers: HeaderMap, Path(id): Path<Str
         Some(Value::Bool(b)) => *b,
         Some(_) => return bad(),
     };
-    {
-        let s = app.inner.lock().unwrap();
+    let person = {
+        let s = acct.lock().unwrap();
         if let Err(r) = live_thread(&s, &id, false) {
             return r;
         }
-    }
+        s.person().to_string()
+    };
     let event = json!({
-        "threadId": id, "from": { "userId": "local-user" }, "client": client,
+        "threadId": id, "from": { "userId": person }, "client": client,
         "seq": if leave { Value::Null } else { json!(seq) }, "leave": leave,
     });
     if let Some(tx) = relays().lock().unwrap().get(&id) {

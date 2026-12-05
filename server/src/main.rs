@@ -19,13 +19,15 @@ use axum::{
 use rand::Rng;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tower_http::services::{ServeDir, ServeFile};
 
+mod accounts;
 mod areas;
 mod store;
 mod sync;
+
+use accounts::{Account, Pending, World, LOGIN_TTL, OWNER_ID};
 
 const USER_CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -38,19 +40,19 @@ struct App {
     started: String,
     /// The owner's secret: approving a sign-in on `/device` requires it.
     owner_token: Arc<String>,
-    /// `NECTERE_OPEN_SIGNUP`: let anyone call `POST /v1/tenants` for an API key (testing only).
+    /// `NECTERE_OPEN_SIGNUP`: let anyone call `POST /v1/tenants` to make an account (testing, playground).
     open_signup: bool,
-    inner: Arc<Mutex<Store>>,
+    /// The accounts and their stores.
+    world: Arc<World>,
 }
 
-#[derive(Default)]
+/// One account's state. Handlers get it from `account(&app, &headers)`, which picks it by the
+/// request's sign-in token.
 struct Store {
-    /// device_code -> pending login
-    logins: HashMap<String, Pending>,
-    /// user_code -> device_code
-    by_user: HashMap<String, String>,
-    /// SHA-256 hashes of the access tokens we have minted (`store::token_hash`)
-    tokens: HashSet<String>,
+    /// whose store this is
+    account: Account,
+    /// the registry (sign-in tokens, pending sign-ins); lock it only while holding this store
+    registry: Arc<Mutex<accounts::Registry>>,
     /// registered devices (stored as the wire `Device` objects)
     devices: Vec<Value>,
     /// organization settings set with `PUT /v1/orgs/settings`
@@ -65,6 +67,16 @@ struct Store {
 }
 
 impl Store {
+    /// The account's person id (`userId`, `personId`).
+    fn person(&self) -> &str {
+        &self.account.id
+    }
+
+    /// The account's organization id (`tenantId`).
+    fn tenant(&self) -> &str {
+        &self.account.tenant
+    }
+
     /// Writes a change through to the database. A failed write is logged loudly: memory and disk
     /// then disagree until the next successful write of the same item.
     fn persist(&mut self, what: &str, f: impl FnOnce(&mut store::Db) -> rusqlite::Result<()>) {
@@ -75,7 +87,7 @@ impl Store {
         }
     }
 
-    /// Remembers a minted sign-in token (by hash) in memory and on disk.
+    /// Remembers a minted sign-in token (by hash) for this account.
     fn add_token(&mut self, token: &str) {
         self.add_token_as(token, "cli", None);
     }
@@ -83,47 +95,62 @@ impl Store {
     /// Remembers a minted token of a kind (`api`, `cli`), with its listing metadata (`areas::auth`).
     fn add_token_as(&mut self, token: &str, kind: &str, label: Option<&str>) {
         let hash = store::token_hash(token);
-        self.tokens.insert(hash.clone());
-        self.persist("a sign-in token", |db| db.add_token_hash(&hash));
+        self.registry.lock().unwrap().add_token_hash(&hash, &self.account.id);
         areas::auth::record_token(self, &hash, token, kind, label);
     }
 
+    /// Whether `token` is one of this account's.
     fn has_token(&self, token: &str) -> bool {
-        self.tokens.contains(&store::token_hash(token))
+        self.registry.lock().unwrap().account_of(&store::token_hash(token)) == Some(self.account.id.as_str())
     }
 
-    /// Forgets a token (logout, revoke) in memory and on disk.
+    /// The hashes of this account's live sign-in tokens.
+    fn token_hashes(&self) -> Vec<String> {
+        self.registry.lock().unwrap().hashes_of(&self.account.id)
+    }
+
+    /// Forgets a token (logout, revoke).
     fn remove_token(&mut self, token: &str) {
         self.remove_token_hash(&store::token_hash(token));
     }
 
-    /// Forgets a token by its hash, with its listing metadata.
+    /// Forgets one of this account's tokens by its hash, with its listing metadata.
     fn remove_token_hash(&mut self, hash: &str) {
-        self.tokens.remove(hash);
-        self.persist("a revoked token", |db| db.delete_token_hash(hash));
+        {
+            let mut reg = self.registry.lock().unwrap();
+            if reg.account_of(hash) == Some(self.account.id.as_str()) {
+                reg.remove_token_hash(hash);
+            }
+        }
         areas::auth::forget_token(self, hash);
     }
 
-    /// A device sign-in still waiting for approval, by user code: when it started. `None` once it
-    /// is approved, denied or expired, or for an unknown code.
+    /// A device sign-in still waiting for approval, by user code: when it started.
     pub(crate) fn pending_login(&self, user_code: &str) -> Option<std::time::SystemTime> {
-        let p = self.logins.get(self.by_user.get(user_code)?)?;
-        (p.token.is_none() && !p.denied && !p.expired()).then_some(p.created)
+        self.registry.lock().unwrap().pending_login(user_code)
     }
 
-    /// Approves (minting the CLI's token) or denies a waiting device sign-in. A code is decided once.
-    /// Returns false when the code is not waiting (`pending_login`).
+    /// Approves (minting the CLI's token, for this account) or denies a waiting device sign-in. A
+    /// code is decided once. Returns false when the code is not waiting.
     pub(crate) fn decide_login(&mut self, user_code: &str, approve: bool) -> bool {
-        if self.pending_login(user_code).is_none() {
-            return false;
-        }
-        let Some(device_code) = self.by_user.remove(user_code) else { return false };
+        let device_code = {
+            let mut reg = self.registry.lock().unwrap();
+            if reg.pending_login(user_code).is_none() {
+                return false;
+            }
+            match reg.by_user.remove(user_code) {
+                Some(d) => d,
+                None => return false,
+            }
+        };
         let token = approve.then(|| uuid::Uuid::new_v4().simple().to_string());
         if let Some(t) = &token {
             self.add_token(t);
         }
-        if let Some(p) = self.logins.get_mut(&device_code) {
+        let mut reg = self.registry.lock().unwrap();
+        if let Some(p) = reg.logins.get_mut(&device_code) {
             p.token = token;
+            p.account = approve.then(|| self.account.id.clone());
             p.denied = !approve;
         }
         true
@@ -149,23 +176,6 @@ impl Store {
     }
 }
 
-/// How long a device sign-in code lives (`expires_in`).
-const LOGIN_TTL: std::time::Duration = std::time::Duration::from_secs(900);
-
-struct Pending {
-    token: Option<String>,
-    /// when the sign-in started
-    created: std::time::SystemTime,
-    /// denied from a signed-in app (`POST /v1/auth/device/approve` with `approve: false`)
-    denied: bool,
-}
-
-impl Pending {
-    fn expired(&self) -> bool {
-        self.created.elapsed().map_or(true, |age| age > LOGIN_TTL)
-    }
-}
-
 #[tokio::main]
 async fn main() {
     let port = std::env::var("PORT").unwrap_or_else(|_| "8799".into());
@@ -185,56 +195,39 @@ async fn main() {
             .map(|d| d.join("nectere").join("server.db").display().to_string())
             .unwrap_or_else(|| "nectere-server.db".into())
     });
-    let db = store::Db::open(&data).unwrap_or_else(|e| panic!("cannot open the database {data}: {e}"));
-    let loaded = db.load().unwrap_or_else(|e| panic!("cannot read the database {data}: {e}"));
-    println!(
-        "data: {data} ({} devices, {} sessions, {} synced threads)",
-        loaded.devices.len(),
-        loaded.sessions.len(),
-        loaded.threads.len()
-    );
-    let owner_token = match std::env::var("NECTERE_OWNER_TOKEN") {
-        Ok(t) if t.len() >= 12 => t,
-        Ok(_) => panic!("NECTERE_OWNER_TOKEN must be at least 12 characters"),
-        Err(_) => match db.meta("owner_token").ok().flatten() {
-            Some(t) => {
-                println!("owner token for approving sign-ins: saved in {data}");
-                println!("  (NECTERE_SHOW_OWNER_TOKEN=1 prints it; NECTERE_OWNER_TOKEN sets your own)");
-                if std::env::var("NECTERE_SHOW_OWNER_TOKEN").is_ok() {
-                    println!("  {t}");
+    let world = World::open(&data);
+    println!("data: {data} ({})", world.summary());
+    let owner_token = {
+        let mut reg = world.registry.lock().unwrap();
+        match std::env::var("NECTERE_OWNER_TOKEN") {
+            Ok(t) if t.len() >= 12 => t,
+            Ok(_) => panic!("NECTERE_OWNER_TOKEN must be at least 12 characters"),
+            Err(_) => match reg.meta("owner_token") {
+                Some(t) => {
+                    println!("owner token for approving sign-ins: saved in {data}");
+                    println!("  (NECTERE_SHOW_OWNER_TOKEN=1 prints it; NECTERE_OWNER_TOKEN sets your own)");
+                    if std::env::var("NECTERE_SHOW_OWNER_TOKEN").is_ok() {
+                        println!("  {t}");
+                    }
+                    t
                 }
-                t
-            }
-            None => {
-                let t = user_code() + &user_code() + &user_code();
-                if let Err(e) = db.set_meta("owner_token", &t) {
-                    eprintln!("ERROR: could not save the owner token: {e}");
+                None => {
+                    let t = user_code() + &user_code() + &user_code();
+                    reg.set_meta("owner_token", &t);
+                    println!("owner token for approving sign-ins: {t}");
+                    println!("  (generated and saved; it stays the same across restarts. Set NECTERE_OWNER_TOKEN to choose your own.)");
+                    t
                 }
-                println!("owner token for approving sign-ins: {t}");
-                println!("  (generated and saved; it stays the same across restarts. Set NECTERE_OWNER_TOKEN to choose your own.)");
-                t
-            }
-        },
+            },
+        }
     };
-    let mut store = Store {
-        tokens: loaded.token_hashes.into_iter().collect(),
-        devices: loaded.devices,
-        org_settings: loaded.org_settings,
-        sync: sync::SyncState::restore(loaded.sessions, loaded.threads),
-        docs: loaded.docs.into_iter().fold(Default::default(), |mut all: std::collections::BTreeMap<_, std::collections::BTreeMap<_, _>>, (c, i, d)| {
-            all.entry(c).or_default().insert(i, d);
-            all
-        }),
-        ..Store::default()
-    };
-    store.db = Some(db);
     let app = App {
         base: base.clone(),
         auto_approve,
-        started: humantime::format_rfc3339_seconds(std::time::SystemTime::now()).to_string(),
+        started: accounts::now(),
         owner_token: Arc::new(owner_token),
         open_signup,
-        inner: Arc::new(Mutex::new(store)),
+        world: Arc::new(world),
     };
     let router = Router::new()
         .route("/v1/auth/device", post(start_device))
@@ -302,9 +295,8 @@ async fn readyz() -> Json<Value> {
     Json(json!({ "status": "ready" }))
 }
 
-/// `POST /v1/tenants` — sign up: make the organization and return an API key for it. nectere has one
-/// built-in organization and user, so this only mints a key. Like the `/device` page, it asks for no
-/// credentials (see the README's limitations).
+/// `POST /v1/tenants` — sign up: a new account with its own organization, and an API key for it.
+/// Off unless `NECTERE_OPEN_SIGNUP` is set (Nexus's acceptance test signs up this way).
 async fn create_tenant(State(app): State<App>, Json(body): Json<Value>) -> Response {
     if !app.open_signup {
         return api_error(
@@ -313,26 +305,31 @@ async fn create_tenant(State(app): State<App>, Json(body): Json<Value>) -> Respo
             "this server does not take sign-ups; sign in with the device flow (nexus auth login --url ...)",
         );
     }
+    let name = body.get("name").and_then(Value::as_str).unwrap_or("Personal");
+    let email = body.get("email").and_then(Value::as_str).unwrap_or("");
+    let account = Account::new_member(name, email);
+    app.world.registry.lock().unwrap().add_account(account.clone());
     let api_key = format!("nx_{}", uuid::Uuid::new_v4().simple());
-    app.inner.lock().unwrap().add_token_as(&api_key, "api", Some("Sign-up key"));
-    let name = body.get("name").and_then(Value::as_str).unwrap_or("Local");
-    let email = body.get("email").and_then(Value::as_str).unwrap_or("you@localhost");
+    let store = app.world.store(&account.id).expect("the new account");
+    store.lock().unwrap().add_token_as(&api_key, "api", Some("Sign-up key"));
     let resp = json!({
-        "tenant": { "id": "local", "name": name, "kind": "company" },
-        "user": { "id": "local-user", "email": email },
+        "tenant": { "id": account.tenant, "name": name, "kind": "company" },
+        "user": { "id": account.id, "email": account.email },
         "apiKey": api_key,
     });
     (StatusCode::CREATED, Json(resp)).into_response()
 }
 
-/// `GET /v1/tenants/me` — the one built-in organization.
+/// `GET /v1/tenants/me` — the account's organization.
 async fn tenant_me(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
+    let s = acct.lock().unwrap();
+    let a = &s.account;
     Json(json!({
-        "tenant": { "id": "local", "name": "Local", "createdAt": app.started, "slug": "local", "kind": "company" },
-        "user": { "id": "local-user", "email": "you@localhost" },
+        "tenant": { "id": a.tenant, "name": a.name, "createdAt": a.created_at, "slug": a.tenant, "kind": "company" },
+        "user": { "id": a.id, "email": a.email },
         "role": "owner",
     }))
     .into_response()
@@ -354,18 +351,19 @@ fn org_settings(s: &Store) -> Value {
 
 /// `GET /v1/orgs/settings`.
 async fn get_org_settings(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    Json(org_settings(&app.inner.lock().unwrap())).into_response()
+    };
+    let s = acct.lock().unwrap();
+    Json(org_settings(&s)).into_response()
 }
 
 /// `PUT /v1/orgs/settings` — stores the fields it is given (for example `sessionContent`).
 async fn put_org_settings(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let mut s = app.inner.lock().unwrap();
+    };
+    let mut s = acct.lock().unwrap();
     if let Value::Object(fields) = body {
         for (k, v) in fields {
             if v.is_null() {
@@ -384,17 +382,17 @@ async fn put_org_settings(State(app): State<App>, headers: HeaderMap, Json(body)
 async fn start_device(State(app): State<App>) -> Json<Value> {
     let device_code = uuid::Uuid::new_v4().simple().to_string();
     let uc = user_code();
+    // Dev mode: the owner approves at once.
+    let token = app.auto_approve.then(|| {
+        let t = uuid::Uuid::new_v4().simple().to_string();
+        app.world.store(OWNER_ID).expect("owner").lock().unwrap().add_token(&t);
+        t
+    });
     {
-        let mut s = app.inner.lock().unwrap();
-        let token = if app.auto_approve {
-            let t = uuid::Uuid::new_v4().simple().to_string();
-            s.add_token(&t);
-            Some(t)
-        } else {
-            None
-        };
-        s.logins.insert(device_code.clone(), Pending { token, created: std::time::SystemTime::now(), denied: false });
-        s.by_user.insert(uc.clone(), device_code.clone());
+        let mut reg = app.world.registry.lock().unwrap();
+        let account = token.as_ref().map(|_| OWNER_ID.to_string());
+        reg.logins.insert(device_code.clone(), Pending { token, account, created: std::time::SystemTime::now(), denied: false });
+        reg.by_user.insert(uc.clone(), device_code.clone());
     }
     Json(json!({
         "device_code": device_code,
@@ -413,26 +411,26 @@ struct TokenReq {
     grant_type: Option<String>,
 }
 
-/// `POST /v1/auth/token` — poll; returns the token once approved.
+/// `POST /v1/auth/token` — poll; returns the token once approved, with the account it signs in.
 async fn poll_token(State(app): State<App>, Json(req): Json<TokenReq>) -> Response {
-    let s = app.inner.lock().unwrap();
-    match s.logins.get(&req.device_code) {
+    let reg = app.world.registry.lock().unwrap();
+    match reg.logins.get(&req.device_code) {
         None => api_error(StatusCode::BAD_REQUEST, "expired_token", "unknown or expired device code"),
         Some(p) if p.denied => api_error(StatusCode::BAD_REQUEST, "access_denied", "the sign-in was denied"),
         Some(p) if p.token.is_none() && p.expired() => {
             api_error(StatusCode::BAD_REQUEST, "expired_token", "unknown or expired device code")
         }
-        Some(p) => match &p.token {
-            None => api_error(StatusCode::BAD_REQUEST, "authorization_pending", "authorization pending"),
-            Some(tok) => Json(json!({
+        Some(p) => match (&p.token, p.account.as_ref().and_then(|a| reg.accounts.get(a))) {
+            (Some(tok), Some(a)) => Json(json!({
                 "access_token": tok,
                 "token_type": "Bearer",
-                "tenant": { "slug": "local", "id": "local" },
-                "user": { "id": "local-user", "email": "you@localhost" },
+                "tenant": { "slug": a.tenant, "id": a.tenant },
+                "user": { "id": a.id, "email": a.email },
                 "role": "owner",
                 "ui_url": app.base,
             }))
             .into_response(),
+            _ => api_error(StatusCode::BAD_REQUEST, "authorization_pending", "authorization pending"),
         },
     }
 }
@@ -454,21 +452,17 @@ fn api_error(status: StatusCode, code: &str, message: &str) -> Response {
         .into_response()
 }
 
-/// `GET /v1/auth/whoami` — any token this server minted is accepted.
+/// `GET /v1/auth/whoami` — the account the token belongs to.
 async fn whoami(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse {
-    let tok = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
-    let ok = matches!(tok, Some(t) if app.inner.lock().unwrap().has_token(t));
-    if !ok {
-        return api_error(StatusCode::UNAUTHORIZED, "unauthenticated", "missing or invalid token");
-    }
+    let Some(acct) = account(&app, &headers) else {
+        return unauthenticated();
+    };
+    let s = acct.lock().unwrap();
     Json(json!({
         "kind": "person",
-        "tenantId": "local",
-        "userId": "local-user",
-        "email": "you@localhost",
+        "tenantId": s.account.tenant,
+        "userId": s.account.id,
+        "email": s.account.email,
     }))
     .into_response()
 }
@@ -484,26 +478,26 @@ async fn modules(State(app): State<App>, headers: HeaderMap) -> Response {
 /// `GET /v1/devices` — the directory. `trust` is always `"approvals"`: a new device is trusted only once an
 /// already-trusted device approves it, never on the server's say-so.
 async fn list_devices(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let s = app.inner.lock().unwrap();
+    };
+    let s = acct.lock().unwrap();
     Json(json!({ "devices": s.devices, "trust": "approvals" })).into_response()
 }
 
 /// `POST /v1/devices` — register a device (`nexus devices pair`). The first device bootstraps as
 /// `trusted`; later devices start `pending` and need an Approvals handover from a trusted device.
 async fn register_device(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let kind = body.get("kind").and_then(Value::as_str).unwrap_or("device");
     if !matches!(kind, "device" | "passkey" | "recovery_code") {
         return api_error(StatusCode::BAD_REQUEST, "invalid_request", "kind must be device, passkey or recovery_code");
     }
     let now = humantime::format_rfc3339_seconds(std::time::SystemTime::now()).to_string();
     let id = format!("dev_{}", uuid::Uuid::new_v4().simple());
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     // The trust root is the first *device*. A passkey or recovery code never starts trusted: it is
     // approved by a device (it cannot sign, so it could never approve anyone itself).
     let first = kind == "device" && !s.devices.iter().any(|d| d["kind"] == "device");
@@ -597,19 +591,27 @@ async fn approve(State(app): State<App>, Form(f): Form<ApproveForm>) -> Response
         *r.status_mut() = StatusCode::FORBIDDEN;
         return r;
     }
-    let mut s = app.inner.lock().unwrap();
-    let Some(device_code) = s.by_user.get(&code).cloned() else {
+    // The owner token signs the owner in.
+    let account = OWNER_ID;
+    let Some(device_code) = ({
+        let reg = app.world.registry.lock().unwrap();
+        reg.pending_login(&code).and_then(|_| reg.by_user.get(&code).cloned())
+    }) else {
         let mut r = locked_down(device_form(&code, "<p style='color:#b00'>Unknown or expired code.</p>"));
         *r.status_mut() = StatusCode::NOT_FOUND;
         return r;
     };
     let token = uuid::Uuid::new_v4().simple().to_string();
-    s.add_token(&token);
-    if let Some(p) = s.logins.get_mut(&device_code) {
-        p.token = Some(token);
+    app.world.store(account).expect("owner").lock().unwrap().add_token(&token);
+    {
+        let mut reg = app.world.registry.lock().unwrap();
+        if let Some(p) = reg.logins.get_mut(&device_code) {
+            p.token = Some(token);
+            p.account = Some(account.to_string());
+        }
+        // A code approves once.
+        reg.by_user.remove(&code);
     }
-    // A code approves once.
-    s.by_user.remove(&code);
     locked_down("<p style='font-family:system-ui'>Approved. You can close this tab and return to your terminal or the nectere web app.</p>".into())
 }
 
@@ -687,10 +689,10 @@ async fn approve_device(
     Json(req): Json<ApproveReq>,
 ) -> Response {
     use base64::Engine;
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let mut s = app.inner.lock().unwrap();
+    };
+    let mut s = acct.lock().unwrap();
     let find = |s: &Store, id: &str| s.devices.iter().position(|d| d["id"] == id);
     let Some(ai) = find(&s, &req.approver_device_id) else {
         return api_error(StatusCode::NOT_FOUND, "approver_not_found", "no such approver device");
@@ -755,13 +757,25 @@ async fn approve_device(
     Json(d).into_response()
 }
 
-/// Whether the request carries a token this server minted.
+/// The store of the account the request's sign-in token belongs to.
+fn account(app: &App, headers: &HeaderMap) -> Option<Arc<Mutex<Store>>> {
+    let hash = store::token_hash(bearer(headers)?);
+    let id = app.world.registry.lock().unwrap().account_of(&hash)?.to_string();
+    app.world.store(&id)
+}
+
+/// The account the request's sign-in token belongs to, from the registry alone (never locks a store,
+/// so it is safe to call while holding one).
+fn account_info(app: &App, headers: &HeaderMap) -> Option<Account> {
+    let hash = store::token_hash(bearer(headers)?);
+    let reg = app.world.registry.lock().unwrap();
+    let id = reg.account_of(&hash)?;
+    reg.accounts.get(id).cloned()
+}
+
+/// Whether the request carries a live sign-in token of any account.
 fn authed(app: &App, headers: &HeaderMap) -> bool {
-    headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .is_some_and(|t| app.inner.lock().unwrap().has_token(t))
+    bearer(headers).is_some_and(|t| app.world.registry.lock().unwrap().account_of(&store::token_hash(t)).is_some())
 }
 
 fn unauthenticated() -> Response {

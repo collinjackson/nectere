@@ -1,8 +1,8 @@
 //! The Nexus assistant's conversations: a store of the messages its clients write, as they write
 //! them (readable, not sealed). nectere runs no assistant model: it never writes a message itself.
 
-use super::{bad, docs, json_body, json_object, now, only_fields, PERSON};
-use crate::{api_error, authed, unauthenticated, App, Store};
+use super::{bad, docs, json_body, json_object, now, only_fields};
+use crate::{account, api_error, unauthenticated, App, Store};
 use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, State},
@@ -53,7 +53,7 @@ fn public(c: &Value) -> Value {
 }
 
 fn find(s: &Store, id: &str) -> Option<Value> {
-    s.doc_get(CONVERSATIONS, id).filter(|c| c["person"] == PERSON).cloned()
+    s.doc_get(CONVERSATIONS, id).filter(|c| c["person"] == s.person()).cloned()
 }
 
 fn live(c: &Value) -> bool {
@@ -62,9 +62,9 @@ fn live(c: &Value) -> bool {
 
 /// `GET /v1/agents/conversations` — newest change first, without messages.
 async fn list(State(app): State<App>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let limit = match q.get("limit").map(|l| l.parse::<usize>()) {
         None => 30,
         Some(Ok(l)) if (1..=100).contains(&l) => l,
@@ -87,10 +87,10 @@ async fn list(State(app): State<App>, headers: HeaderMap, Query(q): Query<HashMa
             None => return api_error(StatusCode::BAD_REQUEST, "invalid_cursor", "after is the next of the page before"),
         },
     };
-    let s = app.inner.lock().unwrap();
+    let s = acct.lock().unwrap();
     let mut all: Vec<&Value> = docs(&s, CONVERSATIONS)
         .map(|(_, c)| c)
-        .filter(|c| c["person"] == PERSON)
+        .filter(|c| c["person"] == s.person())
         .filter(|c| match external {
             Some(k) => live(c) && c["externalKey"] == k.as_str(),
             None => archived || live(c),
@@ -118,9 +118,9 @@ async fn list(State(app): State<App>, headers: HeaderMap, Query(q): Query<HashMa
 
 /// `POST /v1/agents/conversations` — start one, or answer the live one under the same `externalKey`.
 async fn create(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     // An empty body is an empty request.
     let body = if body.is_empty() { Map::new() } else {
         match json_object(&body) {
@@ -141,8 +141,8 @@ async fn create(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Resp
         Some(Value::String(k)) if !k.is_empty() && k.chars().count() <= 256 => Some(k.clone()),
         Some(_) => return bad("externalKey is 1 to 256 characters"),
     };
-    let mut s = app.inner.lock().unwrap();
-    let mine: Vec<&Value> = docs(&s, CONVERSATIONS).map(|(_, c)| c).filter(|c| c["person"] == PERSON && live(c)).collect();
+    let mut s = acct.lock().unwrap();
+    let mine: Vec<&Value> = docs(&s, CONVERSATIONS).map(|(_, c)| c).filter(|c| c["person"] == s.person() && live(c)).collect();
     if let Some(k) = &external {
         if let Some(c) = mine.iter().find(|c| c["externalKey"] == k.as_str()) {
             let mut out = public(c);
@@ -160,7 +160,7 @@ async fn create(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Resp
     let stamp = now();
     let id = format!("conv_{}", uuid::Uuid::new_v4().simple());
     let c = json!({
-        "id": id, "person": PERSON, "title": title, "externalKey": external, "messageCount": 0,
+        "id": id, "person": s.person(), "title": title, "externalKey": external, "messageCount": 0,
         "createdAt": stamp, "updatedAt": stamp, "archivedAt": null,
     });
     s.doc_put(CONVERSATIONS, &id, c.clone());
@@ -176,9 +176,9 @@ async fn read(
     Path(id): Path<String>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let after = match q.get("after").map(|a| a.parse::<u64>()) {
         None => None,
         Some(Ok(a)) => Some(a),
@@ -189,7 +189,7 @@ async fn read(
         Some(Ok(l)) if (1..=500).contains(&l) => l,
         Some(_) => return bad("limit is 1 to 500"),
     };
-    let s = app.inner.lock().unwrap();
+    let s = acct.lock().unwrap();
     let Some(c) = find(&s, &id) else { return not_found() };
     let count = c["messageCount"].as_u64().unwrap_or(0);
     let first = after.map_or(0, |a| a.saturating_add(1));
@@ -206,9 +206,9 @@ async fn read(
 
 /// `PATCH /v1/agents/conversations/{id}` — rename.
 async fn rename(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, body: Bytes) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let body = match json_object(&body) {
         Ok(b) => b,
         Err(r) => return r,
@@ -219,7 +219,7 @@ async fn rename(State(app): State<App>, headers: HeaderMap, Path(id): Path<Strin
     let Some(title) = body.get("title").and_then(Value::as_str).filter(|t| t.chars().count() <= 200) else {
         return bad("title is a string of at most 200 characters");
     };
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let Some(mut c) = find(&s, &id) else { return not_found() };
     c["title"] = json!(title);
     c["updatedAt"] = json!(now());
@@ -229,10 +229,10 @@ async fn rename(State(app): State<App>, headers: HeaderMap, Path(id): Path<Strin
 
 /// `POST /v1/agents/conversations/{id}/archive` — out of the default list, no new messages.
 async fn archive(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let mut s = app.inner.lock().unwrap();
+    };
+    let mut s = acct.lock().unwrap();
     let Some(mut c) = find(&s, &id) else { return not_found() };
     if live(&c) {
         let stamp = now();
@@ -252,9 +252,9 @@ fn seq_error(status: StatusCode, code: &str, message: &str, next_seq: u64) -> Re
 
 /// `POST /v1/agents/conversations/{id}/messages` — append, idempotent by `seq`.
 async fn append(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, body: Bytes) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let body = match json_body(&body) {
         Ok(Value::Object(b)) => b,
         Ok(_) => return bad("the body must be a JSON object"),
@@ -294,7 +294,7 @@ async fn append(State(app): State<App>, headers: HeaderMap, Path(id): Path<Strin
         }
         batch.push((seq, role, content));
     }
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let Some(mut c) = find(&s, &id) else { return not_found() };
     let held = c["messageCount"].as_u64().unwrap_or(0);
     let mut next = held;

@@ -7,7 +7,7 @@
 //!   that each key copy is signed by a trusted device of the uploader, so it cannot slip in a key of
 //!   its own.
 
-use crate::{api_error, authed, key32, unauthenticated, App};
+use crate::{account, api_error, authed, key32, unauthenticated, App};
 use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
@@ -114,9 +114,9 @@ pub async fn agent_access(State(app): State<App>, headers: HeaderMap) -> Respons
 
 /// `POST /v1/agents/check` — may this agent (and model) run? Always yes.
 pub async fn agent_check(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let agent = body["agent"].as_str().unwrap_or_default();
     if !is_agent(agent) {
         return api_error(StatusCode::BAD_REQUEST, "invalid_request", "unknown agent");
@@ -124,7 +124,7 @@ pub async fn agent_check(State(app): State<App>, headers: HeaderMap, Json(body):
     let model = body.get("model").cloned().unwrap_or(Value::Null);
     // Every agent runs on the person's own subscription here; an organization that turned
     // subscriptions off leaves no route at all.
-    if app.inner.lock().unwrap().org_settings.get("agentSubscriptions") == Some(&json!(false)) {
+    if acct.lock().unwrap().org_settings.get("agentSubscriptions") == Some(&json!(false)) {
         return Json(json!({
             "allowed": false, "agent": agent, "model": model,
             "reason": "This organization turned off subscription routes, and nectere has no other route.",
@@ -136,9 +136,9 @@ pub async fn agent_check(State(app): State<App>, headers: HeaderMap, Json(body):
 
 /// `POST /v1/agents/sessions` — open a session record (metadata only).
 pub async fn open_session(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let agent = body["agent"].as_str().unwrap_or_default();
     if !is_agent(agent) {
         return api_error(StatusCode::BAD_REQUEST, "invalid_request", "unknown agent");
@@ -160,7 +160,7 @@ pub async fn open_session(State(app): State<App>, headers: HeaderMap, Json(body)
         let base = std::path::Path::new(cwd).file_name().and_then(|s| s.to_str()).unwrap_or(cwd);
         session["cwd"] = json!(base);
     }
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     s.sync.sessions.push(session.clone());
     s.persist("an agent session", |db| db.put_session(&session));
     drop(s);
@@ -169,16 +169,16 @@ pub async fn open_session(State(app): State<App>, headers: HeaderMap, Json(body)
 
 /// `GET /v1/agents/sessions`.
 pub async fn list_sessions(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let s = app.inner.lock().unwrap();
+    };
+    let s = acct.lock().unwrap();
     let sessions: Vec<Value> = s.sync.sessions.iter().rev().cloned().collect();
     Json(json!({ "sessions": sessions })).into_response()
 }
 
-fn with_session(app: &App, id: &str, f: impl FnOnce(&mut Value)) -> Response {
-    let mut s = app.inner.lock().unwrap();
+fn with_session(acct: &std::sync::Arc<std::sync::Mutex<crate::Store>>, id: &str, f: impl FnOnce(&mut Value)) -> Response {
+    let mut s = acct.lock().unwrap();
     match s.sync.sessions.iter_mut().find(|x| x["id"] == id) {
         Some(sess) => {
             f(sess);
@@ -193,11 +193,11 @@ fn with_session(app: &App, id: &str, f: impl FnOnce(&mut Value)) -> Response {
 /// `GET /v1/agents/sessions/{id}`. (`export.csv` and `export.jsonl` are static routes in
 /// `areas::agents`, which the router matches first.)
 pub async fn get_session(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     // `AgentSessionWithSpend`: nectere meters no calls (they go straight to the vendor), so zero.
-    let resp = with_session(&app, &id, |_| {});
+    let resp = with_session(&acct, &id, |_| {});
     if !resp.status().is_success() {
         return resp;
     }
@@ -209,10 +209,10 @@ pub async fn get_session(State(app): State<App>, headers: HeaderMap, Path(id): P
 
 /// `POST /v1/agents/sessions/{id}/heartbeat`.
 pub async fn heartbeat(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    with_session(&app, &id, |_| {})
+    };
+    with_session(&acct, &id, |_| {})
 }
 
 /// `POST /v1/agents/sessions/{id}/end`.
@@ -222,10 +222,10 @@ pub async fn end_session(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    with_session(&app, &id, |sess| {
+    };
+    with_session(&acct, &id, |sess| {
         sess["endedAt"] = json!(now());
         for k in ["exitCode", "durationMs", "signal", "agentSessionId"] {
             if let Some(v) = body.get(k).filter(|v| !v.is_null()) {
@@ -246,11 +246,11 @@ pub async fn session_usage(State(app): State<App>, headers: HeaderMap, Json(body
     Json(json!({})).into_response()
 }
 
-fn thread_json(id: &str, t: &Thread) -> Value {
+fn thread_json(id: &str, t: &Thread, person: &str) -> Value {
     let key_version = t.keys.keys().map(|(v, _)| *v).max();
     json!({
         "threadId": id,
-        "personId": "local-user",
+        "personId": person,
         "agent": t.agent,
         "model": null,
         "status": t.status,
@@ -270,10 +270,10 @@ fn thread_json(id: &str, t: &Thread) -> Value {
 
 /// `GET /v1/threads` — newest activity first.
 pub async fn list_threads(State(app): State<App>, headers: HeaderMap) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let s = app.inner.lock().unwrap();
+    };
+    let s = acct.lock().unwrap();
     let mut threads: Vec<Value> = s.sync.threads.keys().filter_map(|id| thread_view(&s, id)).collect();
     threads.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
     Json(json!({ "threads": threads, "nextBefore": null })).into_response()
@@ -281,10 +281,10 @@ pub async fn list_threads(State(app): State<App>, headers: HeaderMap) -> Respons
 
 /// `GET /v1/threads/{threadId}`.
 pub async fn get_thread(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let s = app.inner.lock().unwrap();
+    };
+    let s = acct.lock().unwrap();
     match thread_view(&s, &id) {
         Some(t) => Json(t).into_response(),
         None => api_error(StatusCode::NOT_FOUND, "thread_not_found", "no such thread"),
@@ -298,16 +298,16 @@ pub async fn append_events(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if let Some(r) = bad_thread(&id) {
         return r;
     }
     let Some(events) = body["events"].as_array().filter(|e| !e.is_empty() && e.len() <= 64) else {
         return api_error(StatusCode::BAD_REQUEST, "invalid_request", "events must hold 1 to 64 events");
     };
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     if crate::areas::threads::is_deleted(&s, &id) {
         return crate::areas::threads::deleted();
     }
@@ -393,10 +393,10 @@ pub async fn read_events(
     Path(id): Path<String>,
     Query(q): Query<EventsQuery>,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let s = app.inner.lock().unwrap();
+    };
+    let s = acct.lock().unwrap();
     let Some(t) = s.sync.threads.get(&id) else {
         return api_error(StatusCode::NOT_FOUND, "thread_not_found", "no such thread");
     };
@@ -426,9 +426,9 @@ pub async fn put_keys(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if let Some(r) = bad_thread(&id) {
         return r;
     }
@@ -443,7 +443,7 @@ pub async fn put_keys(
     let Some(epoch) = e2e::epoch_of(version as i32) else {
         return api_error(StatusCode::BAD_REQUEST, "invalid_request", "bad keyVersion");
     };
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     if crate::areas::threads::is_deleted(&s, &id) {
         return crate::areas::threads::deleted();
     }
@@ -530,10 +530,10 @@ pub async fn get_key(
     Path(id): Path<String>,
     Query(q): Query<KeyQuery>,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let s = app.inner.lock().unwrap();
+    };
+    let s = acct.lock().unwrap();
     let Some(t) = s.sync.threads.get(&id) else {
         return api_error(StatusCode::NOT_FOUND, "thread_not_found", "no such thread");
     };
@@ -581,7 +581,7 @@ pub(crate) fn delete_holder_copies(s: &mut crate::Store, dev: &str) {
 
 /// A synced thread's wire summary, with its privacy from the session-store area (`areas/threads.rs`).
 pub(crate) fn thread_view(s: &crate::Store, id: &str) -> Option<Value> {
-    let mut v = thread_json(id, s.sync.threads.get(id)?);
+    let mut v = thread_json(id, s.sync.threads.get(id)?, s.person());
     v["private"] = json!(crate::areas::threads::is_private(s, id));
     Some(v)
 }
@@ -602,4 +602,9 @@ pub(crate) fn remove_thread(s: &mut crate::Store, id: &str) -> Option<(usize, us
     let t = s.sync.threads.remove(id)?;
     s.persist("a deleted thread", |db| db.delete_thread(id));
     Some((t.events.len(), t.keys.len()))
+}
+
+/// How many synced threads the store holds (for the start-up line).
+pub(crate) fn thread_count(s: &crate::Store) -> usize {
+    s.sync.threads.len()
 }

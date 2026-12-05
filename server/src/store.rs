@@ -74,10 +74,6 @@ impl Db {
         Ok(())
     }
 
-    pub fn add_token_hash(&self, hash: &str) -> rusqlite::Result<()> {
-        self.0.execute("INSERT OR IGNORE INTO tokens (hash) VALUES (?1)", params![hash])?;
-        Ok(())
-    }
 
     pub fn put_device(&self, device: &Value) -> rusqlite::Result<()> {
         self.0.execute(
@@ -157,10 +153,6 @@ impl Db {
         tx.commit()
     }
 
-    pub fn delete_token_hash(&self, hash: &str) -> rusqlite::Result<()> {
-        self.0.execute("DELETE FROM tokens WHERE hash = ?1", params![hash])?;
-        Ok(())
-    }
 
     pub fn load(&self) -> rusqlite::Result<Loaded> {
         let docs = |sql: &str, arg: Option<&str>| -> rusqlite::Result<Vec<Value>> {

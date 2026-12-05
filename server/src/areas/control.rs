@@ -32,7 +32,7 @@
 //! - `POST /v1/threads/{threadId}/commands/{commandId}/cancel`
 //! - `GET /v1/devices/{runnerDeviceId}/code-commands`
 
-use crate::{api_error, authed, key32, unauthenticated, App, Store};
+use crate::{account, api_error, key32, unauthenticated, App, Store};
 use axum::{
     body::Bytes,
     extract::{Path, Query, State},
@@ -198,10 +198,10 @@ fn control_json(s: &Store, thread: &str) -> Value {
 
 /// `GET /v1/threads/{threadId}/control`.
 async fn get_control(State(app): State<App>, headers: HeaderMap, Path(thread): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let s = app.inner.lock().unwrap();
+    };
+    let s = acct.lock().unwrap();
     if let Err(r) = thread_guard(&s, &thread) {
         return r;
     }
@@ -211,9 +211,9 @@ async fn get_control(State(app): State<App>, headers: HeaderMap, Path(thread): P
 /// `PUT /v1/threads/{threadId}/control` — the runner's signed lease. The latest valid lease wins:
 /// it names the computer that holds the session now.
 async fn put_control(State(app): State<App>, headers: HeaderMap, Path(thread): Path<String>, body: Bytes) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let map = match object_body(&body, &["runnerDeviceId", "enabled", "expiresAt", "signature"], &[]) {
         Ok(m) => m,
         Err(r) => return r,
@@ -225,7 +225,7 @@ async fn put_control(State(app): State<App>, headers: HeaderMap, Path(thread): P
     let (Some(enabled), Some(expires_at)) = (map["enabled"].as_bool(), map["expiresAt"].as_i64()) else {
         return bad("invalid_request", "enabled must be a boolean and expiresAt an integer");
     };
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     if let Err(r) = thread_guard(&s, &thread) {
         return r;
     }
@@ -305,9 +305,9 @@ fn prune(s: &mut Store, now: i64) {
 
 /// `POST /v1/threads/{threadId}/commands` — queue a sealed, signed command for the runner.
 async fn send_command(State(app): State<App>, headers: HeaderMap, Path(thread): Path<String>, body: Bytes) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let map = match object_body(
         &body,
         &["id", "senderDeviceId", "runnerDeviceId", "expiresAt", "lockedKey", "sealed", "signature"],
@@ -342,7 +342,7 @@ async fn send_command(State(app): State<App>, headers: HeaderMap, Path(thread): 
     }
 
     let now = now_ms();
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     if let Err(r) = thread_guard(&s, &thread) {
         return r;
     }
@@ -433,13 +433,13 @@ async fn list_thread_commands(
     Path(thread): Path<String>,
     Query(q): Query<RunnerQuery>,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let Some(runner) = q.runner_device_id.filter(|r| !r.is_empty()) else {
         return bad("invalid_request", "runnerDeviceId is required");
     };
-    let s = app.inner.lock().unwrap();
+    let s = acct.lock().unwrap();
     if let Err(r) = thread_guard(&s, &thread) {
         return r;
     }
@@ -451,13 +451,13 @@ async fn list_thread_commands(
 
 /// `GET /v1/devices/{runnerDeviceId}/code-commands` — the runner's queue across its sessions.
 async fn list_runner_commands(State(app): State<App>, headers: HeaderMap, Path(runner): Path<String>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     if runner.is_empty() || !runner.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
         return bad("invalid_request", "runnerDeviceId must match ^[A-Za-z0-9_-]+$");
     }
-    let s = app.inner.lock().unwrap();
+    let s = acct.lock().unwrap();
     if let Err(r) = trusted_signer(&s, &runner) {
         return r;
     }
@@ -478,10 +478,10 @@ fn find_command(s: &Store, thread: &str, id: &str) -> Result<Value, Response> {
 
 /// `GET /v1/threads/{threadId}/commands/{commandId}` — delivery state.
 async fn get_command(State(app): State<App>, headers: HeaderMap, Path((thread, id)): Path<(String, String)>) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
-    let s = app.inner.lock().unwrap();
+    };
+    let s = acct.lock().unwrap();
     match find_command(&s, &thread, &id) {
         Ok(c) => Json(command_json(&c, now_ms())).into_response(),
         Err(r) => r,
@@ -497,9 +497,9 @@ async fn claim_command(
     Path((thread, id)): Path<(String, String)>,
     body: Bytes,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let map = match object_body(&body, &["runnerDeviceId", "signature"], &[]) {
         Ok(m) => m,
         Err(r) => return r,
@@ -508,7 +508,7 @@ async fn claim_command(
         Ok(t) => t,
         Err(r) => return r,
     };
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let mut command = match find_command(&s, &thread, &id) {
         Ok(c) => c,
         Err(r) => return r,
@@ -542,9 +542,9 @@ async fn finish_command(
     Path((thread, id)): Path<(String, String)>,
     body: Bytes,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let map = match object_body(&body, &["runnerDeviceId", "state", "signature"], &[]) {
         Ok(m) => m,
         Err(r) => return r,
@@ -556,7 +556,7 @@ async fn finish_command(
     let Some(state) = map["state"].as_str().filter(|st| matches!(*st, "completed" | "rejected")) else {
         return bad("invalid_request", "state must be completed or rejected");
     };
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let mut command = match find_command(&s, &thread, &id) {
         Ok(c) => c,
         Err(r) => return r,
@@ -592,9 +592,9 @@ async fn cancel_command(
     Path((thread, id)): Path<(String, String)>,
     body: Bytes,
 ) -> Response {
-    if !authed(&app, &headers) {
+    let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
-    }
+    };
     let map = match object_body(&body, &["senderDeviceId", "signature"], &[]) {
         Ok(m) => m,
         Err(r) => return r,
@@ -603,7 +603,7 @@ async fn cancel_command(
         Ok(t) => t,
         Err(r) => return r,
     };
-    let mut s = app.inner.lock().unwrap();
+    let mut s = acct.lock().unwrap();
     let mut command = match find_command(&s, &thread, &id) {
         Ok(c) => c,
         Err(r) => return r,
