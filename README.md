@@ -177,7 +177,14 @@ The link works once, for 7 days. The person opens it, chooses a login and a pass
 or more), and then signs in on `/device` with them. Five wrong passwords in a row lock a login for 15
 minutes. The owner lists accounts with `GET /nectere/v1/accounts` and removes one (with everything it
 stored) with `DELETE /nectere/v1/accounts/<id>`; anyone sets their own password with
-`PUT /nectere/v1/password`. Passwords are stored as argon2id hashes. Passkeys are planned.
+`PUT /nectere/v1/password`. Passwords are stored as argon2id hashes.
+
+**Passkeys.** A signed-in account can add passkeys (`/nectere/v1/passkeys/register/begin` and
+`…/finish`; the web app will offer a button), and `/device` then has a **Sign in with a passkey**
+button: no password, nothing to phish. Passkeys need the server opened by a *name* over a secure
+origin: `http://localhost:<port>` (the default `PUBLIC_URL`) or `https://` with a domain, never an IP
+address. The server checks the challenge, origin, site, user verification, signature and counter; it
+accepts P-256 and Ed25519 passkeys and does not check attestation.
 
 A server from before accounts keeps its data as the owner's account.
 
@@ -255,7 +262,7 @@ The server is configured through environment variables:
 | `PORT` | `8799` | Port to listen on. |
 | `BIND` (or `HOST`) | `127.0.0.1` | Address to listen on. |
 | `NECTERE_WEB_DIR` | `web/` next to the binary, else `app/build/web` | Folder with the built web app. |
-| `PUBLIC_URL` | `http://127.0.0.1:<PORT>` | Base URL of the approval link shown to the person signing in. Set it to the address their browser uses to reach the server. |
+| `PUBLIC_URL` | `http://localhost:<PORT>` | Base URL of the approval link shown to the person signing in. Set it to the address their browser uses to reach the server. |
 | `NECTERE_DATA` | the OS data folder (see above) | The SQLite file for the server's state. `:memory:` keeps nothing, for tests. |
 | `NECTERE_OWNER_TOKEN` | generated once and saved | The password the `/device` page asks for before approving a sign-in. At least 12 characters. |
 | `NECTERE_AUTO_APPROVE` | off | Development and testing only. Set to `1`, `true` or `yes` to approve every sign-in instantly, with no approval page. Never turn it on for a server anyone else can reach. |
@@ -285,8 +292,7 @@ CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are
 ## Current limitations
 
 - **No TLS.** See [Reaching the server from other machines](#reaching-the-server-from-other-machines).
-- **Accounts sign in with a password** (or the owner token, for the owner). Passkeys are planned;
-  inviting people is an API call for now, not yet a button in the web app.
+- **Inviting people and adding passkeys are API calls for now**, not yet buttons in the web app.
 - **Only `nectere` devices (the web app or the CLI) can approve.** See [Devices](#devices).
 - **The web app's device key is encrypted at rest, not hardware-bound.** A copied browser profile
   or backup gets only ciphertext, but a script running on the app's own page could still use the

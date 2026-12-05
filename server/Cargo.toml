@@ -21,12 +21,14 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 ring = "=0.17.14"
 dirs = "6"
 argon2 = "0.5"
+ciborium = "0.2"
 # The recovery challenge is HPKE-sealed by the server (same suite and pins as nectere-crypto).
 hpke = { version = "=0.14.1", default-features = false, features = ["alloc", "x25519", "aes"] }
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 futures-util = { version = "0.3", default-features = false }
 
 [dev-dependencies]
+ciborium = "0.2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 ring = "=0.17.14"
 nectere-client = { path = "../client" }

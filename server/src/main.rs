@@ -24,9 +24,11 @@ use tower_http::services::{ServeDir, ServeFile};
 
 mod accounts;
 mod areas;
+mod passkeys;
 mod people;
 mod store;
 mod sync;
+mod webauthn;
 
 use accounts::{Account, Pending, World, LOGIN_TTL, OWNER_ID};
 
@@ -184,7 +186,8 @@ async fn main() {
     let bind = std::env::var("BIND").or_else(|_| std::env::var("HOST")).unwrap_or_else(|_| "127.0.0.1".into());
     let addr = format!("{bind}:{port}");
     // What the user opens in a browser (may differ from the API host a container reaches us on).
-    let base = std::env::var("PUBLIC_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}"));
+    // `localhost`, not 127.0.0.1: passkeys need a host name.
+    let base = std::env::var("PUBLIC_URL").unwrap_or_else(|_| format!("http://localhost:{port}"));
     let auto_approve = matches!(
         std::env::var("NECTERE_AUTO_APPROVE").as_deref(),
         Ok("1" | "true" | "yes")
@@ -256,6 +259,7 @@ async fn main() {
         .route("/device/approve", post(approve))
         .merge(areas::routes())
         .merge(people::routes())
+        .merge(passkeys::routes())
         .route("/v1/*rest", axum::routing::any(not_found));
     // The web app (app/, built with Flutter) is served at `/` when its build is present.
     let router = match web_dir() {
@@ -541,11 +545,15 @@ fn clean_code(text: &str) -> String {
         .collect()
 }
 
-/// The approval page's headers: no framing (clickjacking), no scripts, forms post only here.
+/// The approval pages' headers: no framing (clickjacking), only this server's own script (the
+/// passkey button), requests and forms only to this server.
 fn locked_down(html: String) -> Response {
     (
         [
-            (axum::http::header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"),
+            (
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+            ),
             (axum::http::header::X_FRAME_OPTIONS, "DENY"),
             (axum::http::header::REFERRER_POLICY, "no-referrer"),
             (axum::http::header::CACHE_CONTROL, "no-store"),
@@ -568,7 +576,10 @@ fn device_form(code: &str, note: &str) -> String {
          <details><summary>Or sign in as the server's owner</summary>\
          <p><label>Owner token<br><input name=owner_token type=password autocomplete=off style='font-size:1.2rem'></label></p></details>\
          <p><button style='font-size:1.1rem;padding:.5rem 1rem'>Approve</button></p>\
-         </form></body>"
+         </form>\
+         <p><button id=passkey type=button style='font-size:1.1rem;padding:.5rem 1rem'>Sign in with a passkey</button></p>\
+         <p id=passkey-note role=status></p>\
+         <script src='/device.js'></script></body>"
     )
 }
 
@@ -617,25 +628,8 @@ async fn approve(State(app): State<App>, Form(f): Form<ApproveForm>) -> Response
             "Enter your login and password (or the owner token, which the server prints when it starts).",
         );
     };
-    let account = account.as_str();
-    let Some(device_code) = ({
-        let reg = app.world.registry.lock().unwrap();
-        reg.pending_login(&code).and_then(|_| reg.by_user.get(&code).cloned())
-    }) else {
-        let mut r = locked_down(device_form(&code, "<p style='color:#b00'>Unknown or expired code.</p>"));
-        *r.status_mut() = StatusCode::NOT_FOUND;
-        return r;
-    };
-    let token = uuid::Uuid::new_v4().simple().to_string();
-    app.world.store(account).expect("owner").lock().unwrap().add_token(&token);
-    {
-        let mut reg = app.world.registry.lock().unwrap();
-        if let Some(p) = reg.logins.get_mut(&device_code) {
-            p.token = Some(token);
-            p.account = Some(account.to_string());
-        }
-        // A code approves once.
-        reg.by_user.remove(&code);
+    if !approve_code(&app, &code, &account) {
+        return refuse(StatusCode::NOT_FOUND, "Unknown or expired code.");
     }
     locked_down("<p style='font-family:system-ui'>Approved. You can close this tab and return to your terminal or the nectere web app.</p>".into())
 }
@@ -781,6 +775,38 @@ async fn approve_device(
     let d = d.clone();
     s.persist("a device", |db| db.put_device(&d));
     Json(d).into_response()
+}
+
+/// Approves a waiting device sign-in for `account`: mints the CLI's token and decides the code once.
+/// False when the code is not waiting.
+fn approve_code(app: &App, code: &str, account: &str) -> bool {
+    let Some(device_code) = ({
+        let reg = app.world.registry.lock().unwrap();
+        reg.pending_login(code).and_then(|_| reg.by_user.get(code).cloned())
+    }) else {
+        return false;
+    };
+    let Some(store) = app.world.store(account) else { return false };
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    store.lock().unwrap().add_token(&token);
+    let mut reg = app.world.registry.lock().unwrap();
+    if let Some(p) = reg.logins.get_mut(&device_code) {
+        p.token = Some(token);
+        p.account = Some(account.to_string());
+    }
+    reg.by_user.remove(code);
+    true
+}
+
+/// base64url without padding, for the store's binary fields.
+fn store_b64(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn store_unb64(text: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(text).ok()
 }
 
 /// The store of the account the request's sign-in token belongs to.

@@ -54,7 +54,7 @@ fn approving_a_sign_in_needs_the_owner_token() {
     assert!(csp.contains("frame-ancestors 'none'") && csp.contains("default-src 'none'"), "{csp}");
     assert_eq!(page.headers()["x-frame-options"], "DENY");
     let html = page.text().unwrap();
-    assert!(!html.to_lowercase().contains("<script"), "{html}");
+    assert!(!html.contains("alert(1)") && !html.contains("<script>"), "nothing from the link reaches the page: {html}");
 
     // Without the owner token: refused, and the sign-in stays pending.
     let form = |token: &str| [("user_code", user_code.clone()), ("owner_token", token.to_string())];

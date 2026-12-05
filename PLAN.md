@@ -89,7 +89,8 @@ Roadmap for nectere. Checked = done and verified.
 - [x] Owner invites (one-time links, 7 days); invitees choose a login and password (argon2id,
       lockout after 5 wrong); sign-in on `/device` by login and password; owner lists and removes
       accounts (removal deletes the account's file)
-- [ ] Passkeys on `/device` and the invite page
+- [x] Passkeys: register (API), sign in on `/device`; ES256 and EdDSA, verified with ring (no
+      OpenSSL); tested with a software authenticator
 - [ ] Web app: invite and manage people
 - [ ] Hosted playground (needs real accounts and rate limits first)
 

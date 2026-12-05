@@ -24,6 +24,9 @@ const ACCOUNTS: &str = "registry.accounts";
 const TOKENS: &str = "registry.tokens";
 const PASSWORDS: &str = "registry.passwords";
 const INVITES: &str = "registry.invites";
+const PASSKEYS: &str = "registry.passkeys";
+/// How long a passkey challenge can be answered.
+const CHALLENGE_TTL: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// How long an invite link works.
 pub const INVITE_TTL: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
@@ -101,6 +104,21 @@ pub fn now() -> String {
     humantime::format_rfc3339_seconds(SystemTime::now()).to_string()
 }
 
+/// What a passkey challenge is for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Purpose {
+    /// adding a passkey to this account
+    Register(String),
+    /// approving this device sign-in (user code)
+    SignIn(String),
+}
+
+pub struct Challenge {
+    pub challenge: String,
+    pub purpose: Purpose,
+    created: SystemTime,
+}
+
 /// A device sign-in (`POST /v1/auth/device`) until the CLI collects its token.
 pub struct Pending {
     pub token: Option<String>,
@@ -127,6 +145,10 @@ pub struct Registry {
     passwords: HashMap<String, String>,
     /// SHA-256 of an invite code -> the invite
     invites: HashMap<String, Value>,
+    /// passkey credential id -> { account, alg, publicKey, signCount, name, createdAt }
+    passkeys: HashMap<String, Value>,
+    /// challenge id -> outstanding passkey challenge (memory only)
+    challenges: HashMap<String, Challenge>,
     /// login -> (wrong passwords in a row, locked until)
     failures: HashMap<String, (u32, Option<SystemTime>)>,
     /// device_code -> pending sign-in
@@ -290,6 +312,70 @@ impl Registry {
         Ok(account)
     }
 
+    /// A new passkey challenge; returns (challenge id, challenge).
+    pub fn new_challenge(&mut self, purpose: Purpose) -> (String, String) {
+        self.challenges.retain(|_, c| c.created.elapsed().is_ok_and(|a| a < CHALLENGE_TTL));
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let challenge = crate::webauthn::challenge();
+        self.challenges.insert(id.clone(), Challenge { challenge: challenge.clone(), purpose, created: SystemTime::now() });
+        (id, challenge)
+    }
+
+    /// Takes (uses up) a live challenge.
+    pub fn take_challenge(&mut self, id: &str) -> Option<Challenge> {
+        let c = self.challenges.remove(id)?;
+        c.created.elapsed().is_ok_and(|a| a < CHALLENGE_TTL).then_some(c)
+    }
+
+    pub fn add_passkey(&mut self, account: &str, cred: &crate::webauthn::Credential, name: &str) {
+        let doc = json!({ "account": account, "alg": cred.alg, "publicKey": crate::store_b64(&cred.public_key),
+                          "signCount": cred.sign_count, "name": name, "createdAt": now() });
+        self.persist("a passkey", |db| db.put_doc(PASSKEYS, &cred.id, &doc));
+        self.passkeys.insert(cred.id.clone(), doc);
+    }
+
+    /// A stored passkey: its account and credential.
+    pub fn passkey(&self, id: &str) -> Option<(String, crate::webauthn::Credential)> {
+        let d = self.passkeys.get(id)?;
+        let cred = crate::webauthn::Credential {
+            id: id.to_string(),
+            alg: d["alg"].as_i64()?,
+            public_key: crate::store_unb64(d["publicKey"].as_str()?)?,
+            sign_count: d["signCount"].as_u64().and_then(|c| u32::try_from(c).ok()).unwrap_or(0),
+        };
+        Some((d["account"].as_str()?.to_string(), cred))
+    }
+
+    pub fn set_sign_count(&mut self, id: &str, count: u32) {
+        if let Some(d) = self.passkeys.get_mut(id) {
+            d["signCount"] = json!(count);
+            let doc = d.clone();
+            self.persist("a passkey", |db| db.put_doc(PASSKEYS, id, &doc));
+        }
+    }
+
+    /// An account's passkeys, without their keys: `{ id, name, createdAt }`.
+    pub fn passkeys_of(&self, account: &str) -> Vec<Value> {
+        let mut out: Vec<Value> = self
+            .passkeys
+            .iter()
+            .filter(|(_, d)| d["account"] == account)
+            .map(|(id, d)| json!({ "id": id, "name": d["name"], "createdAt": d["createdAt"] }))
+            .collect();
+        out.sort_by(|a, b| a["createdAt"].as_str().cmp(&b["createdAt"].as_str()));
+        out
+    }
+
+    /// Removes one of an account's passkeys; false if it is not theirs.
+    pub fn remove_passkey(&mut self, account: &str, id: &str) -> bool {
+        if self.passkeys.get(id).is_none_or(|d| d["account"] != account) {
+            return false;
+        }
+        self.passkeys.remove(id);
+        self.persist("a passkey", |db| db.delete_doc(PASSKEYS, id));
+        true
+    }
+
     /// Removes a member: the account, its password and every token. Its store is the caller's to drop.
     pub fn remove_account(&mut self, account: &str) {
         self.accounts.remove(account);
@@ -299,6 +385,10 @@ impl Registry {
         }
         for hash in self.hashes_of(account) {
             self.remove_token_hash(&hash);
+        }
+        let keys: Vec<String> = self.passkeys.iter().filter(|(_, d)| d["account"] == account).map(|(k, _)| k.clone()).collect();
+        for k in keys {
+            self.remove_passkey(account, &k);
         }
     }
 
@@ -344,6 +434,9 @@ impl World {
                 }
                 INVITES => {
                     reg.invites.insert(id.clone(), doc.clone());
+                }
+                PASSKEYS => {
+                    reg.passkeys.insert(id.clone(), doc.clone());
                 }
                 _ => {}
             }
