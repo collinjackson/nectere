@@ -63,7 +63,9 @@ Roadmap for nectere. Checked = done and verified.
 - [x] Web app served by nectere-server at `/`: sign-in, pair this browser, approve devices, open the
       handover and show the approver's code; checked both ways against the `nectere` CLI
 - [x] CI builds the web app; release archives include it
-- [ ] Non-extractable device key in the browser (WebCrypto / IndexedDB) instead of local storage
+- [x] Browser device key sealed at rest (AES-GCM, non-extractable key in IndexedDB; plaintext
+      migrated on load) and a strict CSP on the web app; a key that never reaches script needs
+      WebCrypto X25519/Ed25519 + HPKE, which the vendored crypto cannot use yet
 - [ ] Automated browser test of the web app in CI
 - [ ] Native builds (`flutter_rust_bridge` over `crypto/`) with a server field
 - [x] Session list; decrypted event view that updates live (checked against the `nexus` CLI built

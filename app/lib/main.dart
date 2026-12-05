@@ -1,6 +1,7 @@
 // nectere web: sign in to a nectere server, make this browser a device, and approve other devices.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:js_interop';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:web/web.dart' as web;
@@ -9,7 +10,17 @@ import 'api.dart';
 import 'crypto.dart' as crypto;
 import 'sessions.dart';
 
-void main() => runApp(const NectereApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Saved.load();
+  runApp(const NectereApp());
+}
+
+@JS('nectereKeystore.seal')
+external JSPromise<JSString> _seal(JSString plain);
+
+@JS('nectereKeystore.open')
+external JSPromise<JSString> _open(JSString sealed);
 
 class NectereApp extends StatelessWidget {
   const NectereApp({super.key});
@@ -26,22 +37,57 @@ class NectereApp extends StatelessWidget {
 }
 
 /// What this browser keeps: its sign-in token and its device key. Browser storage is per origin.
-/// The device secret is stored readable for now; see PLAN.md for moving it to a non-extractable key.
+/// The device secret is kept encrypted (web/keystore.js: AES-GCM with a non-extractable key in
+/// IndexedDB); this class holds the decrypted copy in memory only.
 class Saved {
-  static String? get token => web.window.localStorage.getItem('nectere.token');
-  static set token(String? v) =>
-      v == null ? web.window.localStorage.removeItem('nectere.token') : web.window.localStorage.setItem('nectere.token', v);
+  static const _tokenKey = 'nectere.token';
+  static const _sealedKey = 'nectere.device.sealed';
+  static const _legacyKey = 'nectere.device'; // plaintext, before v0.5
 
-  static ({String id, String secret})? get device {
-    final raw = web.window.localStorage.getItem('nectere.device');
-    if (raw == null) return null;
-    final m = jsonDecode(raw) as Map<String, dynamic>;
-    return (id: m['id'] as String, secret: m['secret'] as String);
+  static String? get token => web.window.localStorage.getItem(_tokenKey);
+  static set token(String? v) =>
+      v == null ? web.window.localStorage.removeItem(_tokenKey) : web.window.localStorage.setItem(_tokenKey, v);
+
+  static ({String id, String secret})? _device;
+  static ({String id, String secret})? get device => _device;
+
+  static set device(({String id, String secret})? d) {
+    _device = d;
+    if (d == null) {
+      web.window.localStorage.removeItem(_sealedKey);
+      return;
+    }
+    final plain = jsonEncode({'id': d.id, 'secret': d.secret});
+    _seal(plain.toJS).toDart.then(
+          (sealed) => web.window.localStorage.setItem(_sealedKey, sealed.toDart),
+          onError: (Object e) => web.console.error('nectere: could not save the device key: $e'.toJS),
+        );
   }
 
-  static set device(({String id, String secret})? d) => d == null
-      ? web.window.localStorage.removeItem('nectere.device')
-      : web.window.localStorage.setItem('nectere.device', jsonEncode({'id': d.id, 'secret': d.secret}));
+  /// Reads and decrypts the device key at start; moves a plaintext one (before v0.5) to sealed form.
+  static Future<void> load() async {
+    final legacy = web.window.localStorage.getItem(_legacyKey);
+    final sealed = web.window.localStorage.getItem(_sealedKey);
+    try {
+      String? plain;
+      if (sealed != null) {
+        plain = (await _open(sealed.toJS).toDart).toDart;
+      } else if (legacy != null) {
+        plain = legacy;
+        final resealed = (await _seal(legacy.toJS).toDart).toDart;
+        web.window.localStorage.setItem(_sealedKey, resealed);
+      }
+      web.window.localStorage.removeItem(_legacyKey);
+      if (plain != null) {
+        final m = jsonDecode(plain) as Map<String, dynamic>;
+        _device = (id: m['id'] as String, secret: m['secret'] as String);
+      }
+    } catch (e) {
+      // The wrapping key is gone (site data partly cleared): the sealed secret cannot be opened.
+      web.console.error('nectere: could not open the saved device key: $e'.toJS);
+      _device = null;
+    }
+  }
 }
 
 class Home extends StatefulWidget {

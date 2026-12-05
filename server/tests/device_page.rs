@@ -75,6 +75,15 @@ fn approving_a_sign_in_needs_the_owner_token() {
     let r = http.post(format!("{base}/device/approve")).form(&form(OWNER)).send().unwrap();
     assert_eq!(r.status(), 404);
 
+    // The web app's pages get the strict CSP; API answers do not need it.
+    let page = http.get(format!("{base}/")).send().unwrap();
+    let csp = page.headers()["content-security-policy"].to_str().unwrap().to_string();
+    assert!(csp.contains("script-src 'self' 'wasm-unsafe-eval'") && csp.contains("frame-ancestors 'none'"), "{csp}");
+    let script_src = csp.split(';').find(|d| d.trim().starts_with("script-src")).unwrap();
+    assert!(!script_src.contains("unsafe-inline"), "inline scripts must not run: {csp}");
+    let api = http.get(format!("{base}/v1/devices")).send().unwrap();
+    assert!(api.headers().get("content-security-policy").is_none());
+
     // Sign-up is closed unless NECTERE_OPEN_SIGNUP is set.
     let r = http.post(format!("{base}/v1/tenants")).json(&serde_json::json!({ "name": "x" })).send().unwrap();
     assert_eq!(r.status(), 403);

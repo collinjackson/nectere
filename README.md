@@ -99,8 +99,9 @@ updating while the session runs.
 ![A nexus claude session, decrypted in the browser](docs/images/session.png)
 
 The device crypto is the same vendored code the CLI uses, compiled to WebAssembly. The browser keeps
-its sign-in token and device key in this site's local storage, so use a browser profile you trust;
-see [Current limitations](#current-limitations).
+its device key encrypted, with a key that WebCrypto will not export, and the server sends a strict
+Content-Security-Policy so only the app's own scripts run on its pages. See
+[Current limitations](#current-limitations).
 
 ## Sign in with the `nexus` CLI
 
@@ -251,8 +252,10 @@ CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are
 - **One built-in user.** Everyone who signs in is `you@localhost`; the owner token is the only
   credential. There are no separate accounts yet.
 - **Only `nectere` devices (the web app or the CLI) can approve.** See [Devices](#devices).
-- **The web app keeps its device key in local storage**, readable by any script on the server's
-  origin. A non-extractable key is planned.
+- **The web app's device key is encrypted at rest, not hardware-bound.** A copied browser profile
+  or backup gets only ciphertext, but a script running on the app's own page could still use the
+  key; the Content-Security-Policy is what keeps foreign scripts off that page. Use a browser
+  profile you trust.
 - **Not implemented yet:**
   - driving or controlling sessions (sending prompts, approving tool calls)
   - product modules (`nexus status` shows none)

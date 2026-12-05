@@ -229,6 +229,7 @@ async fn main() {
         None => router.fallback(not_found),
     };
     let router = router
+        .layer(axum::middleware::from_fn(web_headers))
         .layer(axum::middleware::from_fn(log_request))
         .with_state(app);
     println!("nectere-server listening on {addr}, public {base}");
@@ -561,6 +562,30 @@ async fn approve(State(app): State<App>, Form(f): Form<ApproveForm>) -> Response
     // A code approves once.
     s.by_user.remove(&code);
     locked_down("<p style='font-family:system-ui'>Approved. You can close this tab and return to your terminal or the nectere web app.</p>".into())
+}
+
+/// The web app's Content-Security-Policy: only this server's own scripts and WebAssembly run
+/// (nothing inline, nothing from elsewhere), it talks only to this server, and no other site may
+/// frame it. The browser keeps the device key and sign-in token here, so this is what keeps a
+/// foreign script from using them.
+const WEB_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
+     img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; \
+     object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+/// Security headers for the web app's pages and files. API answers and the `/device` page (which
+/// sets its own stricter policy) are left alone.
+async fn web_headers(req: Request, next: Next) -> Response {
+    let api = req.uri().path().starts_with("/v1/") || req.uri().path() == "/readyz";
+    let mut resp = next.run(req).await;
+    let h = resp.headers_mut();
+    if !api && !h.contains_key(axum::http::header::CONTENT_SECURITY_POLICY) {
+        use axum::http::{header, HeaderValue};
+        h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(WEB_CSP));
+        h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+        h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    }
+    resp
 }
 
 /// Logs every request so we can see what a client calls during login.

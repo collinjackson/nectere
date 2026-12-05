@@ -14,15 +14,6 @@
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
-  <!-- Device crypto (the vendored MIT e2e module compiled to WebAssembly) loads before the app. -->
-  <script type="module">
-    import init, * as nc from './crypto/nectere_crypto_wasm.js';
-    await init();
-    window.nectereCrypto = nc;
-    const s = document.createElement('script');
-    s.src = 'flutter_bootstrap.js';
-    s.async = true;
-    document.body.appendChild(s);
-  </script>
+  <script type="module" src="boot.js"></script>
 </body>
 </html>
