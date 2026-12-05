@@ -170,7 +170,10 @@ async fn tenant_me(State(app): State<App>, headers: HeaderMap) -> Response {
 fn org_settings(s: &Store) -> Value {
     let mut v = json!({
         "chatRetentionDays": 90,
-        "defaults": { "chatRetentionDays": 90, "hiddenMobilePlaces": [] },
+        // Sync clients fail closed without a content policy. The contract's default is `user`: a
+        // person's sessions sync for that person's own devices only.
+        "sessionContent": "user",
+        "defaults": { "chatRetentionDays": 90, "hiddenMobilePlaces": [], "sessionContent": "user" },
     });
     for (k, val) in &s.org_settings {
         v[k] = val.clone();

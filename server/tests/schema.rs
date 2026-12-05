@@ -159,6 +159,9 @@ fn responses_match_the_nexus_contract() {
     c.token = Some(tok["access_token"].as_str().expect("access_token").to_string());
     c.call("get", "/v1/auth/whoami", "/v1/auth/whoami", None);
     c.call("get", "/v1/modules", "/v1/modules", None);
+    // A fresh server already has a content policy: sync clients refuse to run without one.
+    let (_, fresh) = c.call("get", "/v1/orgs/settings", "/v1/orgs/settings", None);
+    assert_eq!(fresh["sessionContent"], "user", "default content policy");
     c.call("put", "/v1/orgs/settings", "/v1/orgs/settings", Some(json!({ "sessionContent": "user" })));
     c.call("get", "/v1/orgs/settings", "/v1/orgs/settings", None);
 

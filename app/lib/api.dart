@@ -96,4 +96,15 @@ class Api {
         'signature': signature,
         'handover': handover,
       }));
+
+  Future<List<Map<String, dynamic>>> threads() async =>
+      ((await _send('GET', '/v1/threads'))['threads'] as List).cast<Map<String, dynamic>>();
+
+  /// A page of sealed events after [after] (-1 for the start).
+  Future<Map<String, dynamic>> events(String thread, {int after = -1}) =>
+      _send('GET', '/v1/threads/$thread/events?after=$after&limit=500');
+
+  /// This device's locked copy of a thread's content key at [version].
+  Future<Map<String, dynamic>> threadKey(String thread, String device, int version) =>
+      _send('GET', '/v1/threads/$thread/keys?device=$device&version=$version');
 }

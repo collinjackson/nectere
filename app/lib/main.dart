@@ -7,6 +7,7 @@ import 'package:web/web.dart' as web;
 
 import 'api.dart';
 import 'crypto.dart' as crypto;
+import 'sessions.dart';
 
 void main() => runApp(const NectereApp());
 
@@ -242,7 +243,14 @@ class _HomeState extends State<Home> {
                 color: Theme.of(context).colorScheme.errorContainer,
                 child: Padding(padding: const EdgeInsets.all(12), child: Text(error!)),
               ),
-            if (!signedIn) _signInCard(context) else ...[_thisBrowserCard(context), _devicesCard(context)],
+            if (!signedIn)
+              _signInCard(context)
+            else ...[
+              _thisBrowserCard(context),
+              if (_mine?.state == 'trusted')
+                SessionsCard(api: api, me: Me(Saved.device!.id, Saved.device!.secret), devices: devices),
+              _devicesCard(context),
+            ],
           ]),
         ),
       ),

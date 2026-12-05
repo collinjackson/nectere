@@ -73,3 +73,21 @@ Map<String, dynamic> openHandover({
       approverEncryptionKey.toJS, approverSigningKey.toJS);
   return jsonDecode(out.toDart) as Map<String, dynamic>;
 }
+
+@JS('nectereCrypto.openEvents')
+external JSString _openEvents(
+    JSString secret, JSString deviceId, JSString threadId, JSString copiesJson, JSString eventsJson);
+
+/// Opens a page of sealed events. `copies` maps key version → {lockedKey, signature, senderSigningKey}.
+/// Returns one `{seq, plaintext}` or `{seq, error}` per event.
+List<Map<String, dynamic>> openEvents({
+  required String secret,
+  required String deviceId,
+  required String threadId,
+  required Map<String, Map<String, String>> copies,
+  required List<dynamic> events,
+}) {
+  final out = _openEvents(
+      secret.toJS, deviceId.toJS, threadId.toJS, jsonEncode(copies).toJS, jsonEncode(events).toJS);
+  return (jsonDecode(out.toDart) as List).cast<Map<String, dynamic>>();
+}

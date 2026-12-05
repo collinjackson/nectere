@@ -65,7 +65,8 @@ Roadmap for nectere. Checked = done and verified.
 - [ ] Non-extractable device key in the browser (WebCrypto / IndexedDB) instead of local storage
 - [ ] Automated browser test of the web app in CI
 - [ ] Native builds (`flutter_rust_bridge` over `crypto/`) with a server field
-- [ ] Session list; decrypted event view
+- [x] Session list; decrypted event view that updates live (checked against the `nexus` CLI built
+      from source: pair by code, `nexus claude`, resume)
 - [ ] Push notifications
 
 ## Milestone 6 — driving sessions

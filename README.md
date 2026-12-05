@@ -13,7 +13,8 @@ hosted service. It comes with its own web app, served by the server itself, and 
 
 It is early software. Sign-in, device pairing, approving further devices, and end-to-end
 encrypted session sync work today: the `nexus` CLI's own two-device sync test passes against
-nectere in CI. Viewing synced sessions in the web app, and controlling sessions, do not yet. Read [Current limitations](#current-limitations) before relying on it.
+nectere in CI, and the web app decrypts and shows synced sessions live. Controlling sessions from
+the web app does not work yet. Read [Current limitations](#current-limitations) before relying on it.
 
 Not affiliated with or endorsed by Nexus Laboratories. "Nexus" names the protocol nectere is
 compatible with.
@@ -75,6 +76,13 @@ Open the server's address, <http://127.0.0.1:8799>, in a browser. Nothing else t
    new device; the server checks the signature.
 4. **Be approved.** If this browser is the new device, it shows its code for the approver to check,
    then, once approved, the approver's code for you to check.
+
+Once this browser is trusted, **Sessions** lists the sessions your paired computers sync (for
+example `nexus claude` runs). Open one to read it: the browser checks that its copy of the
+session's key was signed by a trusted device, unlocks it, and decrypts each event. The page keeps
+updating while the session runs.
+
+![A nexus claude session, decrypted in the browser](docs/images/session.png)
 
 The device crypto is the same vendored code the CLI uses, compiled to WebAssembly. The browser keeps
 its sign-in token and device key in this site's local storage, so use a browser profile you trust;
@@ -232,8 +240,7 @@ CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are
 - **The web app keeps its device key in local storage**, readable by any script on the server's
   origin. A non-extractable key is planned.
 - **Not implemented yet:**
-  - viewing synced sessions in the web app
-  - driving or controlling sessions
+  - driving or controlling sessions (sending prompts, approving tool calls)
   - product modules (`nexus status` shows none)
   - a phone app
 

@@ -112,3 +112,58 @@ pub fn open_handover(
     })
     .to_string())
 }
+
+/// Open a page of a synced thread's sealed events as this device.
+///
+/// `copies_json` maps each key version to this device's locked copy and who sent it:
+/// `{"1": {"lockedKey", "signature", "senderSigningKey"}}`. Each copy's signature is checked against
+/// the sender's signing key (which the caller takes from the trusted device list) before it is
+/// unlocked, so the server cannot substitute a key. `events_json` is the page's events
+/// (`[{seq, keyVersion, sealed}]`). Returns JSON `[{seq, plaintext}]` or `[{seq, error}]` per event.
+#[wasm_bindgen(js_name = openEvents)]
+pub fn open_events(
+    secret: &str,
+    device_id: &str,
+    thread_id: &str,
+    copies_json: &str,
+    events_json: &str,
+) -> Result<String, JsError> {
+    let me = device_from_secret(secret)?;
+    let copies: serde_json::Map<String, serde_json::Value> = serde_json::from_str(copies_json).map_err(err)?;
+    let events: Vec<serde_json::Value> = serde_json::from_str(events_json).map_err(err)?;
+    let mut keys = std::collections::HashMap::new();
+    for (version, copy) in &copies {
+        let unlocked = (|| -> Result<e2e::ContentKey, String> {
+            let version: i32 = version.parse().map_err(|_| "bad key version")?;
+            let epoch = e2e::epoch_of(version).ok_or("bad key version")?;
+            let s = |k: &str| copy[k].as_str().ok_or(format!("copy has no {k}"));
+            let locked = B64.decode(s("lockedKey")?).map_err(|e| e.to_string())?;
+            let signature = B64.decode(s("signature")?).map_err(|e| e.to_string())?;
+            let sender = key32(s("senderSigningKey")?).map_err(|_| "bad sender key")?;
+            let message = e2e::thread_key_message(thread_id, epoch, device_id, &locked).map_err(|e| e.to_string())?;
+            if !e2e::verify(&sender, &message, &signature) {
+                return Err("the key copy is not signed by its sender".into());
+            }
+            me.unlock_content_key(thread_id, epoch, device_id, &locked).map_err(|e| e.to_string())
+        })();
+        keys.insert(version.clone(), unlocked);
+    }
+    let out: Vec<serde_json::Value> = events
+        .iter()
+        .map(|e| {
+            let seq = e["seq"].as_u64().unwrap_or(0);
+            let opened = (|| -> Result<String, String> {
+                let version = e["keyVersion"].as_i64().ok_or("not sealed")?.to_string();
+                let key = keys.get(&version).ok_or("no key copy for its version")?.as_ref().map_err(|e| e.clone())?;
+                let sealed = B64.decode(e["sealed"].as_str().ok_or("not sealed")?).map_err(|e| e.to_string())?;
+                let plain = key.open_event(thread_id, seq, &sealed).map_err(|e| e.to_string())?;
+                String::from_utf8(plain).map_err(|e| e.to_string())
+            })();
+            match opened {
+                Ok(p) => serde_json::json!({ "seq": seq, "plaintext": p }),
+                Err(why) => serde_json::json!({ "seq": seq, "error": why }),
+            }
+        })
+        .collect();
+    Ok(serde_json::Value::Array(out).to_string())
+}
