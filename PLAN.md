@@ -60,7 +60,7 @@ Roadmap for nectere. Checked = done and verified.
 ## Milestone 4 — client (`nectere-client` + `nectere`)
 - [x] Device-flow sign-in, `whoami`, `NEXUS_URL`
 - [x] `devices list|pair|approve` with a vendored-crypto device key
-- [ ] Fetch and decrypt sealed session events
+- [x] Fetch and decrypt sealed session events: `nectere sessions`, `nectere sessions show <id> [--follow] [--json]`
 
 ## Milestone 5 — web and phone app (`app/`, Flutter)
 - [x] Flutter toolchain installed
@@ -71,7 +71,7 @@ Roadmap for nectere. Checked = done and verified.
 - [x] Browser device key sealed at rest (AES-GCM, non-extractable key in IndexedDB; plaintext
       migrated on load) and a strict CSP on the web app; a key that never reaches script needs
       WebCrypto X25519/Ed25519 + HPKE, which the vendored crypto cannot use yet
-- [ ] Automated browser test of the web app in CI
+- [x] Automated browser test of the web app in CI (Playwright, `e2e/`)
 - [ ] Native builds (`flutter_rust_bridge` over `crypto/`) with a server field
 - [x] Session list; decrypted event view that updates live (checked against the `nexus` CLI built
       from source: pair by code, `nexus claude`, resume)

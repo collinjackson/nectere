@@ -167,8 +167,18 @@ the link, sign in and click **Approve**.
 The token is saved to `nectere/token.json` in your user config directory (`~/.config` on Linux,
 `~/Library/Application Support` on macOS), readable only by you.
 
-`nectere sessions` exists but returns an error against nectere-server, which has no sessions
-endpoint yet.
+Once this computer is a trusted device (see [Devices](#devices)), `nectere` reads synced sessions
+end-to-end encrypted, like the web app:
+
+```sh
+nectere sessions                       # list them, newest first, with their titles
+nectere sessions show <id>             # decrypt one and print it
+nectere sessions show <id> --follow    # keep printing as it runs
+nectere sessions show <id> --json      # one decrypted event per line, as JSON
+```
+
+Each key copy is checked against its sender's signing key from the trusted device list before it is
+unlocked, so the server cannot hand this computer a key of its own.
 
 ## Accounts and invites
 

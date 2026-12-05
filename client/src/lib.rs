@@ -106,6 +106,36 @@ impl Client {
         Ok(r.json().await?)
     }
 
+    /// `GET /v1/threads` — the synced sessions, newest activity first.
+    pub async fn list_threads(&self) -> Result<Vec<serde_json::Value>> {
+        let r = self.get("/v1/threads").send().await?;
+        if !r.status().is_success() {
+            bail!("threads: {} {}", r.status(), r.text().await.unwrap_or_default());
+        }
+        let v: serde_json::Value = r.json().await?;
+        Ok(v["threads"].as_array().cloned().unwrap_or_default())
+    }
+
+    /// `GET /v1/threads/{id}/events` — a page of sealed events after `after` (-1 for the start):
+    /// `{events: [{seq, keyVersion, sealed}], more}`.
+    pub async fn thread_events(&self, thread: &str, after: i64, limit: u32) -> Result<serde_json::Value> {
+        let r = self.get(&format!("/v1/threads/{thread}/events?after={after}&limit={limit}")).send().await?;
+        if !r.status().is_success() {
+            bail!("events: {} {}", r.status(), r.text().await.unwrap_or_default());
+        }
+        Ok(r.json().await?)
+    }
+
+    /// `GET /v1/threads/{id}/keys` — this device's locked copy of the thread's content key at
+    /// `version`: `{lockedKey, signature, senderDeviceId}`.
+    pub async fn thread_key(&self, thread: &str, device: &str, version: i64) -> Result<serde_json::Value> {
+        let r = self.get(&format!("/v1/threads/{thread}/keys?device={device}&version={version}")).send().await?;
+        if !r.status().is_success() {
+            bail!("thread key: {} {}", r.status(), r.text().await.unwrap_or_default());
+        }
+        Ok(r.json().await?)
+    }
+
     /// Returns the raw JSON for now — the list envelope shape is still being pinned.
     pub async fn list_sessions(&self) -> Result<serde_json::Value> {
         let r = self.get("/v1/agents/sessions").send().await?;
