@@ -22,6 +22,36 @@ Set it up under your **personal** Google account:
 
 A server the hosted app talks to must list its origin: `NECTERE_WEB_ORIGINS=https://<project>.web.app`.
 
+## A server on Google Compute Engine
+
+The hosted server runs on one small VM (an `e2-micro` is enough, and is in Google Cloud's free tier
+in some US regions): the published Docker image with its data on the VM's disk, behind Caddy, which
+gets a certificate from Let's Encrypt. `gce/startup.sh` is the VM's startup script; it also
+installs a timer that runs it again every 10 minutes, so each new `edge` image goes live within ten
+minutes of the docker workflow publishing it.
+
+Without a domain of your own, a name under sslip.io that spells the VM's address works
+(`8-231-169-16.sslip.io` for 8.231.169.16).
+
+```sh
+P=your-project; Z=us-west1-b
+gcloud compute addresses create nectere-ip --region=${Z%-*} --project=$P
+IP=$(gcloud compute addresses describe nectere-ip --region=${Z%-*} --project=$P --format='value(address)')
+gcloud compute firewall-rules create allow-web --allow=tcp:80,tcp:443 --target-tags=web --project=$P
+gcloud compute instances create nectere --zone=$Z --machine-type=e2-micro \
+  --image-family=debian-12 --image-project=debian-cloud --boot-disk-size=30GB \
+  --address=$IP --tags=web --project=$P \
+  --metadata-from-file=startup-script=deploy/gce/startup.sh \
+  --metadata=nectere-host=${IP//./-}.sslip.io,nectere-owner-token=$(openssl rand -hex 24)
+```
+
+Optional metadata `nectere-web-origins` sets `NECTERE_WEB_ORIGINS` (default
+`https://nectere-web.web.app`). To change the script, update the metadata
+(`gcloud compute instances add-metadata nectere --metadata-from-file=startup-script=deploy/gce/startup.sh`);
+the next run picks it up. The owner token is in the instance metadata: read it into your password
+manager without printing it, for example
+`gcloud compute instances describe nectere --zone=$Z --format='value(metadata.items.nectere-owner-token)' | pbcopy`.
+
 ## A server on Fly.io
 
 Set it up under your **personal** Fly.io account. `fly/fly.toml` runs the published Docker image on one machine with a volume, stopped when idle and
