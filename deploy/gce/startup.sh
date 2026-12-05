@@ -49,13 +49,16 @@ is_running() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = 
 
 docker pull -q "$IMAGE" >/dev/null
 want=$(docker image inspect -f '{{.Id}}' "$IMAGE")
-if [ "$(running_image nectere)" != "$want" ] || ! is_running nectere; then
+# What the container runs with; a change to the image or to these recreates it.
+config="$want $HOST $ORIGINS trust-proxy $(echo -n "$OWNER" | sha256sum | cut -c1-16)"
+if [ "$(running_image nectere)" != "$want" ] || ! is_running nectere || [ "$(cat /var/lib/nectere-run.conf 2>/dev/null)" != "$config" ]; then
   echo "nectere: starting $IMAGE ($want)"
   docker rm -f nectere >/dev/null 2>&1 || true
   docker run -d --name nectere --restart=always --network nectere -v /var/lib/nectere:/data \
     -e BIND=0.0.0.0 -e PORT=8799 -e NECTERE_DATA=/data/server.db -e "PUBLIC_URL=https://$HOST" \
-    -e "NECTERE_WEB_ORIGINS=$ORIGINS" -e "NECTERE_OWNER_TOKEN=$OWNER" \
+    -e "NECTERE_WEB_ORIGINS=$ORIGINS" -e "NECTERE_OWNER_TOKEN=$OWNER" -e NECTERE_TRUST_PROXY=1 \
     "$IMAGE" >/dev/null
+  echo "$config" > /var/lib/nectere-run.conf
   docker image prune -f >/dev/null
 fi
 

@@ -15,6 +15,8 @@ primary_region = "sjc"
   PUBLIC_URL = "https://nectere-playground.fly.dev"
   # The hosted web app (Firebase Hosting) may call this server's API.
   NECTERE_WEB_ORIGINS = "https://nectere-web.web.app"
+  # Fly's proxy adds the client's address to X-Forwarded-For: rate limits go by it.
+  NECTERE_TRUST_PROXY = "1"
 
 [[mounts]]
   source = "nectere_data"

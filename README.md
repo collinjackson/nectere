@@ -273,6 +273,8 @@ The server is configured through environment variables:
 | `NECTERE_OWNER_TOKEN` | generated once and saved | The password the `/device` page asks for before approving a sign-in. At least 12 characters. |
 | `NECTERE_AUTO_APPROVE` | off | Development and testing only. Set to `1`, `true` or `yes` to approve every sign-in instantly, with no approval page. Never turn it on for a server anyone else can reach. |
 | `NECTERE_OPEN_SIGNUP` | off | Testing only. Lets anyone get an API key from `POST /v1/tenants`, as Nexus's acceptance test does. |
+| `NECTERE_RATE_LIMIT` | on | Per-address rate limits: every request (600 at once, then 10 a second) and, more tightly, sign-in attempts and other writes that need no sign-in (20, then one every 20 seconds). Over a limit the server answers 429 with `Retry-After`. Requests from loopback are never limited. `off` turns limiting off. |
+| `NECTERE_TRUST_PROXY` | off | Behind a reverse proxy (Caddy, nginx, Fly.io), set to `1` so rate limits use the client address the proxy adds to `X-Forwarded-For` rather than the proxy's own. Leave it off when clients connect directly: they could then pick any address. |
 
 For example:
 
@@ -287,6 +289,7 @@ The server speaks plain HTTP and has no TLS of its own. To use it from another m
 1. Set `BIND=0.0.0.0` so it accepts connections from outside the machine.
 2. Put it on a private network such as Tailscale, or behind a reverse proxy that terminates TLS.
 3. Set `PUBLIC_URL` to the address people will open, for example `https://nectere.example.com`.
+   Behind a proxy, also set `NECTERE_TRUST_PROXY=1` (see Configuration).
 4. Point clients at that address with `nexus auth login --url <address>` or `NEXUS_URL=<address>`.
 
 Use TLS for anything beyond your own machine: the owner token and sign-in tokens otherwise cross

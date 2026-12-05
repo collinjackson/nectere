@@ -24,6 +24,7 @@ use tower_http::services::{ServeDir, ServeFile};
 
 mod accounts;
 mod areas;
+mod limits;
 mod passkeys;
 mod people;
 mod store;
@@ -291,14 +292,18 @@ async fn main() {
         }
         None => router.fallback(not_found),
     };
+    let limits = limits::Limits::from_env();
+    println!("{}", limits.describe());
     let router = router
         .layer(axum::middleware::from_fn(web_headers))
+        // Inside CORS, so a 429 still carries the headers a web app needs to read it.
+        .layer(axum::middleware::from_fn_with_state(limits, limits::limit))
         .layer(axum::middleware::from_fn_with_state(app.clone(), cors))
         .layer(axum::middleware::from_fn(log_request))
         .with_state(app);
     println!("nectere-server listening on {addr}, public {base}");
     let listener = tokio::net::TcpListener::bind(&addr).await.expect("bind");
-    axum::serve(listener, router).await.expect("serve");
+    axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.expect("serve");
 }
 
 /// Where the built web app lives: `NECTERE_WEB_DIR`, else `web/` next to the binary (release
@@ -420,6 +425,10 @@ async fn start_device(State(app): State<App>) -> Json<Value> {
     });
     {
         let mut reg = app.world.registry.lock().unwrap();
+        // Codes nobody used are dropped once they expire (they are otherwise only removed on use).
+        reg.logins.retain(|_, p| p.created.elapsed().is_ok_and(|age| age < LOGIN_TTL));
+        let live: std::collections::HashSet<String> = reg.logins.keys().cloned().collect();
+        reg.by_user.retain(|_, code| live.contains(code));
         let account = token.as_ref().map(|_| OWNER_ID.to_string());
         reg.logins.insert(device_code.clone(), Pending { token, account, created: std::time::SystemTime::now(), denied: false });
         reg.by_user.insert(uc.clone(), device_code.clone());
@@ -466,7 +475,7 @@ async fn poll_token(State(app): State<App>, Json(req): Json<TokenReq>) -> Respon
 }
 
 /// Nexus's error body: `{ "error": { "type", "message", "code" } }`; the client branches on `code`.
-fn api_error(status: StatusCode, code: &str, message: &str) -> Response {
+pub(crate) fn api_error(status: StatusCode, code: &str, message: &str) -> Response {
     let etype = match status.as_u16() {
         401 => "authentication_error",
         403 => "permission_error",

@@ -111,7 +111,9 @@ Roadmap for nectere. Checked = done and verified.
       after deploys and daily
 - [x] Accessibility: semantics on, cards no longer merge their contents, selectable text (codes,
       links, messages) readable, command status announced
-- [ ] Quotas and rate limits before opening sign-up publicly
+- [x] Rate limits per client address (all requests, and tighter for sign-in attempts), behind a
+      proxy by `X-Forwarded-For`; unused sign-in codes dropped once they expire
+- [ ] Storage quotas per account before opening sign-up publicly
 
 ## Later
 - [ ] Remote access guide (TLS reverse proxy, Tailscale)
