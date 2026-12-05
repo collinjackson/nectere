@@ -2,9 +2,9 @@ name: ci
 on:
   push:
     branches: [main]
-    paths: ["crypto/**", "crypto-wasm/**", "client/**", "server/**", "app/**", "tools/build_web.sh", "conformance/**", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
+    paths: ["crypto/**", "crypto-wasm/**", "client/**", "server/**", "app/**", "tools/build_web.sh", "conformance/**", "e2e/**", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
   pull_request:
-    paths: ["crypto/**", "crypto-wasm/**", "client/**", "server/**", "app/**", "tools/build_web.sh", "conformance/**", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
+    paths: ["crypto/**", "crypto-wasm/**", "client/**", "server/**", "app/**", "tools/build_web.sh", "conformance/**", "e2e/**", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -31,7 +31,7 @@ jobs:
   # The web app: crypto-wasm → WebAssembly, then Flutter web. nectere-server serves the result.
   web:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -48,3 +48,36 @@ jobs:
           channel: stable
       - run: (cd app && flutter analyze)
       - run: ./tools/build_web.sh
+
+      # The web app end to end in Chromium (e2e/tests/local.spec.ts): sign in, pair, invite, approve
+      # a computer, read its session, answer an approval, send a message, Stop — against a real
+      # server, with examples/fake_runner playing the computer.
+      - name: Build the server and the fake runner
+        run: cargo build -p nectere-server --bin nectere-server --example fake_runner
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Install Playwright
+        working-directory: e2e
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Playwright
+        working-directory: e2e
+        env:
+          NECTERE_E2E_URL: http://localhost:8830
+          OWNER_TOKEN: e2e-owner-token
+          FAKE_RUNNER: ${{ github.workspace }}/target/debug/examples/fake_runner
+        run: |
+          (cd .. && NECTERE_DATA=:memory: NECTERE_OWNER_TOKEN=$OWNER_TOKEN PORT=8830 ./target/debug/nectere-server > server.log 2>&1 &)
+          for i in $(seq 1 30); do curl -fs http://localhost:8830/readyz && break; sleep 1; done
+          npx playwright test tests/local.spec.ts
+      - name: Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+            server.log

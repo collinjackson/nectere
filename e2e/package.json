@@ -1,0 +1,11 @@
+{
+  "name": "nectere-e2e",
+  "private": true,
+  "description": "End-to-end tests of the nectere web app in a real browser (Playwright).",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
+  }
+}

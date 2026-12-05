@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'readable.dart';
 import 'crypto.dart' as crypto;
 
 /// This browser's device, as the sessions views need it.
@@ -64,6 +65,9 @@ class _SessionsCardState extends State<SessionsCard> {
   @override
   Widget build(BuildContext context) {
     return Card(
+      // Each title, text and control is its own accessibility node (Card merges them by default).
+      semanticContainer: false,
+      
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -293,6 +297,9 @@ class _SessionPageState extends State<SessionPage> {
           child: ListView(padding: const EdgeInsets.all(12), children: [
             if (error != null)
               Card(
+      // Each title, text and control is its own accessibility node (Card merges them by default).
+      semanticContainer: false,
+      
                 color: Theme.of(context).colorScheme.errorContainer,
                 child: Padding(padding: const EdgeInsets.all(12), child: Text(error!)),
               ),
@@ -316,6 +323,9 @@ class _SessionPageState extends State<SessionPage> {
     void answer(String decision) =>
         _command({'kind': 'approve', 'requestId': id, 'decision': decision, 'message': null, 'answers': null});
     return Card(
+      // Each title, text and control is its own accessibility node (Card merges them by default).
+      semanticContainer: false,
+      
       color: Theme.of(context).colorScheme.tertiaryContainer,
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -366,8 +376,8 @@ class _SessionPageState extends State<SessionPage> {
         IconButton.outlined(tooltip: 'Stop', icon: const Icon(Icons.stop), onPressed: () => _command({'kind': 'stop'})),
       ]),
       if (lastCommandState != null)
-        Padding(padding: const EdgeInsets.only(top: 4), child: Text('Last command: $lastCommandState', style: t.bodySmall)),
-      if (controlNote != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(controlNote!)),
+        Padding(padding: const EdgeInsets.only(top: 4), child: Semantics(container: true, liveRegion: true, child: Text('Last command: $lastCommandState', style: t.bodySmall))),
+      if (controlNote != null) Padding(padding: const EdgeInsets.only(top: 4), child: Semantics(container: true, liveRegion: true, child: Text(controlNote!))),
     ]);
   }
 }
@@ -433,7 +443,7 @@ class _EventRow extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           constraints: const BoxConstraints(maxWidth: 600),
           decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(12)),
-          child: SelectableText(text),
+          child: ReadableText(text),
         ),
       );
 
@@ -451,7 +461,7 @@ class _EventRow extends StatelessWidget {
         Text(head, style: t.textTheme.labelMedium),
         if (short.isNotEmpty) ...[
           const SizedBox(height: 4),
-          SelectableText(short, style: t.textTheme.bodySmall?.copyWith(fontFamily: 'monospace')),
+          ReadableText(short, style: t.textTheme.bodySmall?.copyWith(fontFamily: 'monospace')),
         ],
       ]),
     );

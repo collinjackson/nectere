@@ -49,3 +49,22 @@ jobs:
         env:
           SMOKE_TOKEN: ${{ secrets.FLY_SMOKE_TOKEN }}
         run: tools/smoke.sh https://nectere-playground.fly.dev https://nectere-web.web.app
+      - if: steps.configured.outputs.yes
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The hosted web app against the live server (e2e/tests/live.spec.ts): signs a test account in
+      # with its password and out again; pairs nothing. Skips itself until FLY_E2E_LOGIN and
+      # FLY_E2E_PASSWORD (a test account on the live server) exist.
+      - name: Playwright against the live server
+        if: steps.configured.outputs.yes
+        working-directory: e2e
+        env:
+          NECTERE_E2E_URL: https://nectere-web.web.app
+          LIVE_SERVER: https://nectere-playground.fly.dev
+          LIVE_LOGIN: ${{ secrets.FLY_E2E_LOGIN }}
+          LIVE_PASSWORD: ${{ secrets.FLY_E2E_PASSWORD }}
+        run: |
+          npm ci && npx playwright install --with-deps chromium
+          npx playwright test tests/live.spec.ts
+

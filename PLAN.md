@@ -101,7 +101,11 @@ Roadmap for nectere. Checked = done and verified.
 - [x] Fly.io: `deploy/fly/fly.toml`, CI deploy after each image, live smoke test after deploys and
       daily (`tools/smoke.sh`) — dormant until secrets
 - [ ] Create the Firebase project and the Fly app (under the owner's personal accounts); add their secrets (needs the owner's accounts)
-- [ ] Playwright tests of the web app (local server in CI; the live Firebase + Fly pair daily)
+- [x] Playwright tests of the web app: the full flow against a local server in CI (sign in,
+      pair, invite, approve, read, answer, message, Stop); the hosted app against the live server
+      after deploys and daily
+- [x] Accessibility: semantics on, cards no longer merge their contents, selectable text (codes,
+      links, messages) readable, command status announced
 - [ ] Quotas and rate limits before opening sign-up publicly
 
 ## Later

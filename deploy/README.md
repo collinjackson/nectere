@@ -42,3 +42,13 @@ the repository secret `FLY_API_TOKEN` (`fly tokens create deploy --app nectere-p
 
 Edit `app`, `PUBLIC_URL` and `NECTERE_WEB_ORIGINS` in `fly.toml` (and the URLs in `fly-deploy.yml`) if
 you use other names.
+
+## Checks against the live pair
+
+`fly-deploy.yml` runs `tools/smoke.sh` and the Playwright test `e2e/tests/live.spec.ts` after each
+deploy and daily. For the signed-in parts, make a test account on the live server (invite it from
+the web app) and add these repository secrets:
+
+- `FLY_SMOKE_TOKEN`: an API key of that account (`POST /v1/auth/tokens`).
+- `FLY_E2E_LOGIN` and `FLY_E2E_PASSWORD`: its login and password.
+

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'api.dart';
+import 'readable.dart';
 
 @JS('nectereWebAuthn.supported')
 external JSBoolean _passkeysSupported();
@@ -76,6 +77,9 @@ class _AccountCardState extends State<AccountCard> {
     final sameSite = widget.api.base.origin == Uri.base.origin;
     final supported = _passkeysSupported().toDart && sameSite;
     return Card(
+      // Each title, text and control is its own accessibility node (Card merges them by default).
+      semanticContainer: false,
+      
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -180,6 +184,9 @@ class _PeopleCardState extends State<PeopleCard> {
     if (list == null) return const SizedBox.shrink();
     final t = Theme.of(context).textTheme;
     return Card(
+      // Each title, text and control is its own accessibility node (Card merges them by default).
+      semanticContainer: false,
+      
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -200,7 +207,7 @@ class _PeopleCardState extends State<PeopleCard> {
             const SizedBox(height: 8),
             const Text('Send this link to the person you are inviting. It works once, for 7 days:'),
             Row(children: [
-              Expanded(child: SelectableText(invite!, style: t.bodySmall?.copyWith(fontFamily: 'monospace'))),
+              Expanded(child: ReadableText(invite!, style: t.bodySmall?.copyWith(fontFamily: 'monospace'))),
               IconButton(
                 tooltip: 'Copy',
                 icon: const Icon(Icons.copy),

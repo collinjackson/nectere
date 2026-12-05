@@ -3,10 +3,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 
+import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:web/web.dart' as web;
 
 import 'api.dart';
+import 'readable.dart';
 import 'crypto.dart' as crypto;
 import 'account.dart';
 import 'sessions.dart';
@@ -20,6 +22,9 @@ const commit = String.fromEnvironment('NECTERE_COMMIT', defaultValue: 'dev');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Build the accessibility tree from the start: screen readers (and the end-to-end tests) see every
+  // control by its name instead of an opaque canvas.
+  SemanticsBinding.instance.ensureSemantics();
   Saved.server = hosted ? web.window.localStorage.getItem('nectere.server') : null;
   await Saved.load();
   runApp(const NectereApp());
@@ -117,7 +122,7 @@ class ServerPicker extends StatefulWidget {
 }
 
 class _ServerPickerState extends State<ServerPicker> {
-  final address = TextEditingController(text: 'http://localhost:8799');
+  final address = TextEditingController();
   String? note;
   bool busy = false;
 
@@ -163,7 +168,11 @@ class _ServerPickerState extends State<ServerPicker> {
             const SizedBox(height: 16),
             TextField(
               controller: address,
-              decoration: const InputDecoration(labelText: 'Server address', border: OutlineInputBorder()),
+              decoration: const InputDecoration(
+                labelText: 'Server address',
+                hintText: 'https://nectere.example.com or http://localhost:8799',
+                border: OutlineInputBorder(),
+              ),
               onSubmitted: (_) => _connect(),
             ),
             const SizedBox(height: 12),
@@ -386,6 +395,9 @@ class _HomeState extends State<Home> {
             const SizedBox(height: 12),
             if (error != null)
               Card(
+      // Each title, text and control is its own accessibility node (Card merges them by default).
+      semanticContainer: false,
+      
                 color: Theme.of(context).colorScheme.errorContainer,
                 child: Padding(padding: const EdgeInsets.all(12), child: Text(error!)),
               ),
@@ -408,6 +420,9 @@ class _HomeState extends State<Home> {
   Widget _signInCard(BuildContext context) {
     final l = login;
     return Card(
+      // Each title, text and control is its own accessibility node (Card merges them by default).
+      semanticContainer: false,
+      
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -479,6 +494,9 @@ class _HomeState extends State<Home> {
       ];
     }
     return Card(
+      // Each title, text and control is its own accessibility node (Card merges them by default).
+      semanticContainer: false,
+      
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -494,6 +512,9 @@ class _HomeState extends State<Home> {
     final mine = _mine;
     final canApprove = mine?.state == 'trusted';
     return Card(
+      // Each title, text and control is its own accessibility node (Card merges them by default).
+      semanticContainer: false,
+      
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -523,7 +544,7 @@ class _Code extends StatelessWidget {
   final String code;
 
   @override
-  Widget build(BuildContext context) => SelectableText(
+  Widget build(BuildContext context) => ReadableText(
         code,
         style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontFamily: 'monospace', letterSpacing: 2),
       );
