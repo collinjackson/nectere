@@ -11,6 +11,7 @@ import 'api.dart';
 import 'readable.dart';
 import 'crypto.dart' as crypto;
 import 'account.dart';
+import 'alerts.dart';
 import 'sessions.dart';
 
 /// The hosted build (`--dart-define=NECTERE_HOSTED=true`, on Firebase Hosting) talks to a server the
@@ -230,6 +231,32 @@ class _HomeState extends State<Home> {
     hub?.dispose();
     hub = null;
     selected = null;
+    Alerts.count(0);
+  }
+
+  /// A notification was clicked: open its session.
+  void _openFromAlert(String id) {
+    final h = hub;
+    if (h == null || !mounted) return;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    if (MediaQuery.sizeOf(context).width < 840) {
+      _openSession(context, h, id);
+    } else {
+      setState(() => selected = id);
+    }
+  }
+
+  Future<void> _toggleAlerts() async {
+    if (Alerts.enabled) {
+      Alerts.disable();
+    } else if (!await Alerts.enable()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('The browser did not allow notifications. Allow them for this site in its settings.')),
+        );
+      }
+    }
+    setState(() {});
   }
 
   void _startRefreshing() {
@@ -264,7 +291,9 @@ class _HomeState extends State<Home> {
           devices = list;
           final saved = Saved.device;
           if (saved != null && _mine?.state == 'trusted') {
-            hub ??= Sessions(api, Me(saved.id, saved.secret), list);
+            hub ??= Sessions(api, Me(saved.id, saved.secret), list)
+              ..onAlert = ((id, title, body) => Alerts.show(title, body, tag: id, onClick: () => _openFromAlert(id)))
+              ..addListener(() => Alerts.count(hub?.needsYou.length ?? 0));
             hub!.devices = list;
           } else {
             _dropSessions();
@@ -458,6 +487,12 @@ class _HomeState extends State<Home> {
       appBar: AppBar(
         title: const Text('nectere'),
         actions: [
+          if (Alerts.supported)
+            IconButton(
+              tooltip: Alerts.enabled ? 'Notifications on: turn off' : 'Notify me when a session needs me',
+              icon: Icon(Alerts.enabled ? Icons.notifications_active : Icons.notifications_none),
+              onPressed: _toggleAlerts,
+            ),
           IconButton(tooltip: 'Settings', icon: const Icon(Icons.settings_outlined), onPressed: _openSettings),
           const SizedBox(width: 8),
         ],

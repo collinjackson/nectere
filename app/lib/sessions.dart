@@ -36,6 +36,7 @@ class SessionData extends ChangeNotifier {
   Map<String, dynamic>? thread; // title, project_name, ... from the plaintext envelope
   int lastSeq = -1;
   String? error;
+  bool synced = false; // read to the end at least once
   bool _busy = false;
   bool _again = false;
 
@@ -86,6 +87,7 @@ class SessionData extends ChangeNotifier {
         await _readAll();
       } while (_again);
       error = null;
+      synced = true;
     } catch (e) {
       error = '$e';
     } finally {
@@ -165,10 +167,61 @@ class Sessions extends ChangeNotifier {
   Timer? _timer;
   bool _disposed = false;
 
+  /// Called for something worth a notification: a new approval, or a finished turn.
+  void Function(String threadId, String title, String body)? onAlert;
+
+  /// The sessions listed when the app opened: what they hold already is not news.
+  Set<String>? _atStart;
+  final Map<String, ({Set<String> approvals, int turnEnd})> _known = {};
+
   SessionData data(String id) => _data.putIfAbsent(id, () => SessionData(this, id)..addListener(_changed));
 
   void _changed() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    _watch();
+    notifyListeners();
+  }
+
+  /// Compares each read session with what was known of it, and raises what is new.
+  void _watch() {
+    final atStart = _atStart;
+    if (atStart == null) return;
+    for (final d in _data.values) {
+      if (!d.synced) continue;
+      final approvals = {for (final a in d.pendingApprovals) '${a['requestId']}'};
+      var turnEnd = -1;
+      for (final r in d.rows.reversed) {
+        if (r.event?['kind'] == 'turnEnd') {
+          turnEnd = r.seq;
+          break;
+        }
+      }
+      final before = _known[d.threadId];
+      _known[d.threadId] = (approvals: approvals, turnEnd: turnEnd);
+      // A session open when the app started: its first reading is the baseline, not news.
+      if (before == null && atStart.contains(d.threadId)) continue;
+      final title = d.title ?? 'A session';
+      for (final a in d.pendingApprovals) {
+        if (before?.approvals.contains('${a['requestId']}') ?? false) continue;
+        onAlert?.call(d.threadId, 'Waiting for you: $title', 'Asks to use ${a['tool']}');
+      }
+      if (turnEnd > (before?.turnEnd ?? -1) && approvals.isEmpty) {
+        final end = d.rows.lastWhere((r) => r.seq == turnEnd).event;
+        if (end?['status'] == 'completed') {
+          onAlert?.call(d.threadId, 'Finished: $title', _lastText(d) ?? 'The agent finished its turn.');
+        }
+      }
+    }
+  }
+
+  static String? _lastText(SessionData d) {
+    for (final r in d.rows.reversed) {
+      if (r.event?['kind'] == 'text' && r.event?['text'] is String) {
+        final line = (r.event!['text'] as String).trim().split('\n').first;
+        return line.length > 140 ? '${line.substring(0, 140)}…' : line;
+      }
+    }
+    return null;
   }
 
   Future<void> refresh() async {
@@ -180,6 +233,7 @@ class Sessions extends ChangeNotifier {
     }
     if (_disposed) return;
     loaded = true;
+    _atStart ??= {for (final t in threads) t['threadId'] as String};
     notifyListeners();
     for (final t in threads.take(_readAhead)) {
       final d = data(t['threadId'] as String);

@@ -75,7 +75,9 @@ Roadmap for nectere. Checked = done and verified.
 - [ ] Native builds (`flutter_rust_bridge` over `crypto/`) with a server field
 - [x] Session list; decrypted event view that updates live (checked against the `nexus` CLI built
       from source: pair by code, `nexus claude`, resume)
-- [ ] Push notifications
+- [x] Notifications while the web app is open in a background tab (an approval waiting, a turn
+      finished) and a count of sessions waiting in the tab's title
+- [ ] Push notifications when the app is closed (Web Push needs a push service and a service worker)
 
 ## Milestone 6 — driving sessions
 - [x] Web app: send a message, answer approvals, Stop (commands sealed in the browser with
