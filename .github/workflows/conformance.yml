@@ -47,7 +47,7 @@ jobs:
 
       - name: Build the nexus CLI's acceptance test (its own toolchain, from rust-toolchain.toml)
         working-directory: nexus-src
-        run: cargo test --locked -p nexus-cli --test session_sync_e2e --no-run
+        run: cargo test --locked -p nexus-cli --test it --no-run
 
       - name: Run it against nectere-server
         id: run
@@ -60,7 +60,7 @@ jobs:
           NECTERE_WEB_DIR: /nonexistent
         run: |
           set -o pipefail
-          cargo test --locked -p nexus-cli --test session_sync_e2e -- --ignored --nocapture 2>&1 | tee ../e2e.log
+          cargo test --locked -p nexus-cli --test it session_sync_e2e:: -- --ignored --nocapture 2>&1 | tee ../e2e.log
 
       - name: Summary
         if: always()
