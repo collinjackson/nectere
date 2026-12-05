@@ -320,6 +320,7 @@ pub async fn append_events(
         thread.last_event_at = Some(stamp);
     }
     let last = thread.events.len() as i64 - 1;
+    eprintln!("    sync {id}: got seq {first}..{}, appended {appended}, now {} events", first + events.len() as i64 - 1, last + 1);
     Json(json!({ "threadId": id, "lastSeq": last, "appended": appended })).into_response()
 }
 
