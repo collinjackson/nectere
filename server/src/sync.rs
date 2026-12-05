@@ -35,6 +35,44 @@ pub struct SyncState {
     threads: BTreeMap<String, Thread>,
 }
 
+impl SyncState {
+    /// Rebuilds the state the database holds (`store::Db::load`).
+    pub fn restore(sessions: Vec<Value>, threads: Vec<(String, Value, Vec<Value>, Vec<Value>)>) -> SyncState {
+        let threads = threads
+            .into_iter()
+            .map(|(id, meta, events, keys)| {
+                let text = |k: &str| meta[k].as_str().map(str::to_string);
+                let totals = |i: usize| meta["totals"][i].as_i64().unwrap_or(0);
+                let thread = Thread {
+                    agent: text("agent"),
+                    events,
+                    keys: keys
+                        .into_iter()
+                        .map(|k| ((k["keyVersion"].as_i64().unwrap_or(0), k["deviceId"].as_str().unwrap_or("").to_string()), k))
+                        .collect(),
+                    status: text("status"),
+                    totals: [totals(0), totals(1), totals(2), totals(3)],
+                    created_at: text("createdAt").unwrap_or_default(),
+                    updated_at: text("updatedAt").unwrap_or_default(),
+                    last_event_at: text("lastEventAt"),
+                };
+                (id, thread)
+            })
+            .collect();
+        SyncState { sessions, threads }
+    }
+}
+
+impl Thread {
+    /// What the database keeps for a thread besides its events and key copies.
+    fn meta(&self) -> Value {
+        json!({
+            "agent": self.agent, "status": self.status, "totals": self.totals,
+            "createdAt": self.created_at, "updatedAt": self.updated_at, "lastEventAt": self.last_event_at,
+        })
+    }
+}
+
 struct Thread {
     agent: Option<String>,
     events: Vec<Value>,
@@ -124,7 +162,10 @@ pub async fn open_session(State(app): State<App>, headers: HeaderMap, Json(body)
         let base = std::path::Path::new(cwd).file_name().and_then(|s| s.to_str()).unwrap_or(cwd);
         session["cwd"] = json!(base);
     }
-    app.inner.lock().unwrap().sync.sessions.push(session.clone());
+    let mut s = app.inner.lock().unwrap();
+    s.sync.sessions.push(session.clone());
+    s.persist("an agent session", |db| db.put_session(&session));
+    drop(s);
     (StatusCode::CREATED, Json(session)).into_response()
 }
 
@@ -143,7 +184,9 @@ fn with_session(app: &App, id: &str, f: impl FnOnce(&mut Value)) -> Response {
     match s.sync.sessions.iter_mut().find(|x| x["id"] == id) {
         Some(sess) => {
             f(sess);
-            Json(sess.clone()).into_response()
+            let sess = sess.clone();
+            s.persist("an agent session", |db| db.put_session(&sess));
+            Json(sess).into_response()
         }
         None => api_error(StatusCode::NOT_FOUND, "not_found", "no such session"),
     }
@@ -326,6 +369,8 @@ pub async fn append_events(
     }
     let last = thread.events.len() as i64 - 1;
     eprintln!("    sync {id}: got seq {first}..{}, appended {appended}, now {} events", first + events.len() as i64 - 1, last + 1);
+    let (meta, new_events) = (thread.meta(), thread.events[thread.events.len() - appended..].to_vec());
+    s.persist("synced events", |db| db.put_thread(&id, &meta, &new_events));
     Json(json!({ "threadId": id, "lastSeq": last, "appended": appended })).into_response()
 }
 
@@ -458,6 +503,9 @@ pub async fn put_keys(
         stored.push(dev);
     }
     thread.updated_at = stamp;
+    let meta = thread.meta();
+    let copies: Vec<Value> = stored.iter().filter_map(|dev| thread.keys.get(&(version, dev.clone())).cloned()).collect();
+    s.persist("thread key copies", |db| db.put_thread_keys(&id, &meta, &copies));
     Json(json!({ "threadId": id, "keyVersion": version, "stored": stored, "alreadyPresent": already })).into_response()
 }
 

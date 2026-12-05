@@ -16,6 +16,7 @@ impl Drop for Server {
 
 fn spawn(port: u16) -> Server {
     let child = Command::new(env!("CARGO_BIN_EXE_nectere-server"))
+            .env("NECTERE_DATA", ":memory:")
         .env("PORT", port.to_string())
         .env("BIND", "127.0.0.1")
         .env("PUBLIC_URL", format!("http://127.0.0.1:{port}"))

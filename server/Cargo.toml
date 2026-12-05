@@ -17,6 +17,9 @@ humantime = "2"
 nectere-crypto = { path = "../crypto" }
 base64 = "=0.23.1"
 tower-http = { version = "0.6", features = ["fs"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+ring = "=0.17.14"
+dirs = "6"
 
 [dev-dependencies]
 nectere-client = { path = "../client" }

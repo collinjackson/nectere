@@ -42,7 +42,7 @@ jobs:
 
       - name: Start nectere-server
         run: |
-          BIND=127.0.0.1 PORT=$PORT PUBLIC_URL=http://127.0.0.1:$PORT NECTERE_AUTO_APPROVE=1 \
+          BIND=127.0.0.1 PORT=$PORT PUBLIC_URL=http://127.0.0.1:$PORT NECTERE_AUTO_APPROVE=1 NECTERE_DATA=:memory: \
             ./target/debug/nectere-server > server.log 2>&1 &
           for i in $(seq 1 40); do curl -sf "http://127.0.0.1:$PORT/device" >/dev/null && break; sleep 0.3; done
 

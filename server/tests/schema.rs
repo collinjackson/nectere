@@ -120,6 +120,7 @@ fn responses_match_the_nexus_contract() {
     let base = format!("http://127.0.0.1:{port}");
     let _srv = Server(
         Command::new(env!("CARGO_BIN_EXE_nectere-server"))
+            .env("NECTERE_DATA", ":memory:")
             .env("PORT", port.to_string())
             .env("BIND", "127.0.0.1")
             .env("PUBLIC_URL", &base)

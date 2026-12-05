@@ -53,19 +53,26 @@ as described in [CONTRIBUTING.md](CONTRIBUTING.md).
 ```
 
 ```
+data: /home/you/.local/share/nectere/server.db (0 devices, 0 sessions, 0 synced threads)
 owner token for approving sign-ins: 7KQ2M9XRPW4HJ3NBTC6VDFGY
-  (generated for this run; set NECTERE_OWNER_TOKEN to choose your own)
+  (generated and saved; it stays the same across restarts. Set NECTERE_OWNER_TOKEN to choose your own.)
 serving the web app from …/web
 nectere-server listening on 127.0.0.1:8799, public http://127.0.0.1:8799
 ```
 
 The **owner token** is the password for approving sign-ins: every sign-in, from the web app or a
-CLI, ends on the server's `/device` page, which asks for it. The server makes a new one each time
-it starts. To keep one across restarts (and in a password manager), set `NECTERE_OWNER_TOKEN`.
+CLI, ends on the server's `/device` page, which asks for it. The server makes one the first time it
+starts and saves it; later starts do not print it again (set `NECTERE_SHOW_OWNER_TOKEN=1` to see
+it). To choose your own, set `NECTERE_OWNER_TOKEN`.
+
+The server keeps its state (devices, sign-ins, settings and synced sessions) in one SQLite file:
+`~/.local/share/nectere/server.db` on Linux, `~/Library/Application Support/nectere/server.db` on
+macOS, or wherever `NECTERE_DATA` points. Synced sessions are stored as the ciphertext clients
+upload, and sign-in tokens only as hashes. Back the file up to keep your devices; delete it to start
+over.
 
 With no configuration the server listens on `127.0.0.1:8799`, so only programs on the same machine
-can reach it. It logs each request to stderr. Stop it with Ctrl-C; nothing is saved (see
-[Current limitations](#current-limitations)).
+can reach it. It logs each request to stderr. Stop it with Ctrl-C.
 
 ## Use the web app
 
@@ -212,7 +219,8 @@ The server is configured through environment variables:
 | `BIND` (or `HOST`) | `127.0.0.1` | Address to listen on. |
 | `NECTERE_WEB_DIR` | `web/` next to the binary, else `app/build/web` | Folder with the built web app. |
 | `PUBLIC_URL` | `http://127.0.0.1:<PORT>` | Base URL of the approval link shown to the person signing in. Set it to the address their browser uses to reach the server. |
-| `NECTERE_OWNER_TOKEN` | generated at start | The password the `/device` page asks for before approving a sign-in. At least 12 characters. |
+| `NECTERE_DATA` | the OS data folder (see above) | The SQLite file for the server's state. `:memory:` keeps nothing, for tests. |
+| `NECTERE_OWNER_TOKEN` | generated once and saved | The password the `/device` page asks for before approving a sign-in. At least 12 characters. |
 | `NECTERE_AUTO_APPROVE` | off | Development and testing only. Set to `1`, `true` or `yes` to approve every sign-in instantly, with no approval page. Never turn it on for a server anyone else can reach. |
 | `NECTERE_OPEN_SIGNUP` | off | Testing only. Lets anyone get an API key from `POST /v1/tenants`, as Nexus's acceptance test does. |
 
@@ -239,8 +247,6 @@ CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are
 
 ## Current limitations
 
-- **Nothing is saved.** All state is held in memory. Restarting the server forgets every device
-  and sign-in, and clients have to sign in and pair again.
 - **No TLS.** See [Reaching the server from other machines](#reaching-the-server-from-other-machines).
 - **One built-in user.** Everyone who signs in is `you@localhost`; the owner token is the only
   credential. There are no separate accounts yet.

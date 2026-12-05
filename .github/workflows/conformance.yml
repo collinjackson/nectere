@@ -72,6 +72,8 @@ jobs:
           # The test requires it to be set; nectere keeps state in memory and ignores it.
           TEST_DATABASE_URL: postgres://unused@127.0.0.1/unused
           NECTERE_WEB_DIR: /nonexistent
+          # Each run of the test starts a fresh server: keep nothing.
+          NECTERE_DATA: ":memory:"
           # The test signs up with POST /v1/tenants, which nectere only allows when asked.
           NECTERE_OPEN_SIGNUP: "1"
         run: |

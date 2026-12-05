@@ -19,6 +19,7 @@ fn approving_a_sign_in_needs_the_owner_token() {
     let base = format!("http://127.0.0.1:{port}");
     let _srv = Server(
         Command::new(env!("CARGO_BIN_EXE_nectere-server"))
+            .env("NECTERE_DATA", ":memory:")
             .env("PORT", port.to_string())
             .env("BIND", "127.0.0.1")
             .env("NECTERE_OWNER_TOKEN", OWNER)

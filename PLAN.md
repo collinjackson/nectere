@@ -39,7 +39,8 @@ Roadmap for nectere. Checked = done and verified.
       (`apps/cli/tests/session_sync_e2e.rs`, MIT, built from source) against nectere-server
 - [x] Pass it: pair by code, sync a `nexus claude` session, a second device decrypts every event
 - [ ] Real accounts (today everyone is `you@localhost`)
-- [ ] Persist state (today in memory)
+- [x] Persist state: one SQLite file (`NECTERE_DATA`); tokens stored as hashes; tested across a
+      hard restart
 - [ ] Revoke a device (`nexus devices revoke`)
 - [x] Agent sessions (`/v1/agents/*`) and session sync (`/v1/threads`, sealed events, signed key copies)
 - [ ] Control — enough to drive a session (commands, stream, presence)

@@ -1,9 +1,10 @@
 //! `nectere-server` — an open gateway that speaks the Nexus wire protocol, so Nexus-compatible clients
 //! (including `nectere`) can point `--url`/`NEXUS_URL` here and sign in.
 //!
-//! Implemented: OAuth 2.0 device-flow sign-in with a local approval page, `whoami`, the device
-//! directory with Approvals trust (register, signature-verified approve), and `/v1/modules`.
-//! Session sync comes next. State is in memory.
+//! Implemented: OAuth 2.0 device-flow sign-in with an owner-token approval page, `whoami`, the
+//! device directory with Approvals trust (register, signature-verified approve), agent sessions and
+//! end-to-end encrypted session sync (`sync.rs`), and the web app at `/`. State is kept in one
+//! SQLite file (`store.rs`).
 //!
 //! Run: `PORT=8799 cargo run -p nectere-server`. Then `NEXUS_URL=http://127.0.0.1:8799 nectere login`.
 
@@ -22,6 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tower_http::services::{ServeDir, ServeFile};
 
+mod store;
 mod sync;
 
 const USER_CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -46,7 +48,7 @@ struct Store {
     logins: HashMap<String, Pending>,
     /// user_code -> device_code
     by_user: HashMap<String, String>,
-    /// access tokens we have minted
+    /// SHA-256 hashes of the access tokens we have minted (`store::token_hash`)
     tokens: HashSet<String>,
     /// registered devices (stored as the wire `Device` objects)
     devices: Vec<Value>,
@@ -54,6 +56,31 @@ struct Store {
     org_settings: serde_json::Map<String, Value>,
     /// agent sessions and synced threads
     sync: sync::SyncState,
+    /// where every change is also written; `None` keeps nothing
+    db: Option<store::Db>,
+}
+
+impl Store {
+    /// Writes a change through to the database. A failed write is logged loudly: memory and disk
+    /// then disagree until the next successful write of the same item.
+    fn persist(&mut self, what: &str, f: impl FnOnce(&mut store::Db) -> rusqlite::Result<()>) {
+        if let Some(db) = self.db.as_mut() {
+            if let Err(e) = f(db) {
+                eprintln!("ERROR: could not save {what}: {e}");
+            }
+        }
+    }
+
+    /// Remembers a minted token (by hash) in memory and on disk.
+    fn add_token(&mut self, token: &str) {
+        let hash = store::token_hash(token);
+        self.tokens.insert(hash.clone());
+        self.persist("a sign-in token", |db| db.add_token_hash(&hash));
+    }
+
+    fn has_token(&self, token: &str) -> bool {
+        self.tokens.contains(&store::token_hash(token))
+    }
 }
 
 struct Pending {
@@ -73,23 +100,58 @@ async fn main() {
         Ok("1" | "true" | "yes")
     );
     let open_signup = matches!(std::env::var("NECTERE_OPEN_SIGNUP").as_deref(), Ok("1" | "true" | "yes"));
+    // Durable state: NECTERE_DATA, else the OS data folder. `:memory:` keeps nothing.
+    let data = std::env::var("NECTERE_DATA").unwrap_or_else(|_| {
+        dirs::data_dir()
+            .map(|d| d.join("nectere").join("server.db").display().to_string())
+            .unwrap_or_else(|| "nectere-server.db".into())
+    });
+    let db = store::Db::open(&data).unwrap_or_else(|e| panic!("cannot open the database {data}: {e}"));
+    let loaded = db.load().unwrap_or_else(|e| panic!("cannot read the database {data}: {e}"));
+    println!(
+        "data: {data} ({} devices, {} sessions, {} synced threads)",
+        loaded.devices.len(),
+        loaded.sessions.len(),
+        loaded.threads.len()
+    );
     let owner_token = match std::env::var("NECTERE_OWNER_TOKEN") {
         Ok(t) if t.len() >= 12 => t,
         Ok(_) => panic!("NECTERE_OWNER_TOKEN must be at least 12 characters"),
-        Err(_) => {
-            let t = user_code() + &user_code() + &user_code();
-            println!("owner token for approving sign-ins: {t}");
-            println!("  (generated for this run; set NECTERE_OWNER_TOKEN to choose your own)");
-            t
-        }
+        Err(_) => match db.meta("owner_token").ok().flatten() {
+            Some(t) => {
+                println!("owner token for approving sign-ins: saved in {data}");
+                println!("  (NECTERE_SHOW_OWNER_TOKEN=1 prints it; NECTERE_OWNER_TOKEN sets your own)");
+                if std::env::var("NECTERE_SHOW_OWNER_TOKEN").is_ok() {
+                    println!("  {t}");
+                }
+                t
+            }
+            None => {
+                let t = user_code() + &user_code() + &user_code();
+                if let Err(e) = db.set_meta("owner_token", &t) {
+                    eprintln!("ERROR: could not save the owner token: {e}");
+                }
+                println!("owner token for approving sign-ins: {t}");
+                println!("  (generated and saved; it stays the same across restarts. Set NECTERE_OWNER_TOKEN to choose your own.)");
+                t
+            }
+        },
     };
+    let mut store = Store {
+        tokens: loaded.token_hashes.into_iter().collect(),
+        devices: loaded.devices,
+        org_settings: loaded.org_settings,
+        sync: sync::SyncState::restore(loaded.sessions, loaded.threads),
+        ..Store::default()
+    };
+    store.db = Some(db);
     let app = App {
         base: base.clone(),
         auto_approve,
         started: humantime::format_rfc3339_seconds(std::time::SystemTime::now()).to_string(),
         owner_token: Arc::new(owner_token),
         open_signup,
-        inner: Arc::new(Mutex::new(Store::default())),
+        inner: Arc::new(Mutex::new(store)),
     };
     let router = Router::new()
         .route("/v1/auth/device", post(start_device))
@@ -167,7 +229,7 @@ async fn create_tenant(State(app): State<App>, Json(body): Json<Value>) -> Respo
         );
     }
     let api_key = format!("nx_{}", uuid::Uuid::new_v4().simple());
-    app.inner.lock().unwrap().tokens.insert(api_key.clone());
+    app.inner.lock().unwrap().add_token(&api_key);
     let name = body.get("name").and_then(Value::as_str).unwrap_or("Local");
     let email = body.get("email").and_then(Value::as_str).unwrap_or("you@localhost");
     let resp = json!({
@@ -228,6 +290,8 @@ async fn put_org_settings(State(app): State<App>, headers: HeaderMap, Json(body)
             }
         }
     }
+    let saved = Value::Object(s.org_settings.clone()).to_string();
+    s.persist("organization settings", |db| db.set_meta("org_settings", &saved));
     Json(org_settings(&s)).into_response()
 }
 
@@ -239,7 +303,7 @@ async fn start_device(State(app): State<App>) -> Json<Value> {
         let mut s = app.inner.lock().unwrap();
         let token = if app.auto_approve {
             let t = uuid::Uuid::new_v4().simple().to_string();
-            s.tokens.insert(t.clone());
+            s.add_token(&t);
             Some(t)
         } else {
             None
@@ -307,7 +371,7 @@ async fn whoami(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
-    let ok = matches!(tok, Some(t) if app.inner.lock().unwrap().tokens.contains(t));
+    let ok = matches!(tok, Some(t) if app.inner.lock().unwrap().has_token(t));
     if !ok {
         return api_error(StatusCode::UNAUTHORIZED, "unauthenticated", "missing or invalid token");
     }
@@ -367,6 +431,7 @@ async fn register_device(State(app): State<App>, headers: HeaderMap, Json(body):
         "handover": Value::Null,
     });
     s.devices.push(device.clone());
+    s.persist("a device", |db| db.put_device(&device));
     (StatusCode::CREATED, Json(device)).into_response()
 }
 
@@ -448,7 +513,7 @@ async fn approve(State(app): State<App>, Form(f): Form<ApproveForm>) -> Response
         return r;
     };
     let token = uuid::Uuid::new_v4().simple().to_string();
-    s.tokens.insert(token.clone());
+    s.add_token(&token);
     if let Some(p) = s.logins.get_mut(&device_code) {
         p.token = Some(token);
     }
@@ -538,7 +603,9 @@ async fn approve_device(
     d["approvalSignature"] = json!(req.signature);
     d["approvedAt"] = json!(now);
     d["handover"] = req.handover.map(Value::from).unwrap_or(Value::Null);
-    Json(d.clone()).into_response()
+    let d = d.clone();
+    s.persist("a device", |db| db.put_device(&d));
+    Json(d).into_response()
 }
 
 /// Whether the request carries a token this server minted.
@@ -547,7 +614,7 @@ fn authed(app: &App, headers: &HeaderMap) -> bool {
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .is_some_and(|t| app.inner.lock().unwrap().tokens.contains(t))
+        .is_some_and(|t| app.inner.lock().unwrap().has_token(t))
 }
 
 fn unauthenticated() -> Response {
