@@ -302,6 +302,11 @@ CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are
 [PLAN.md](PLAN.md) has the roadmap. [conformance/](conformance/README.md) explains how CI measures
 progress against the Nexus API contract and the `nexus` CLI's own acceptance test.
 
+## Security
+
+Report vulnerabilities privately; see [SECURITY.md](SECURITY.md), which also explains what the
+server can and cannot see.
+
 ## Contributing
 
 Building from source, the repository layout, tests and the release process are in
