@@ -89,6 +89,20 @@ Roadmap for nectere. Checked = done and verified.
 - [ ] Waiting messages (v2) for a computer that is asleep
 - [x] Try with a real `nexus claude` session on a laptop (driven from the hosted web app)
 - [ ] Several sessions at once
+- [ ] Start a session from the web app (through `nexus devices serve` on the computer). The server
+      already has every endpoint (computer presence, sealed requests, claim and reply, the computers
+      stream, pairing requests through the relay). The client side is the phone's, in the `nexus`
+      repo's `packages/kit` (MIT, TypeScript on WebCrypto): `computer-sessions.ts`,
+      `computer-protocol.ts`, `phone-link.ts`, with `apps/mobile/src/phone-connect.ts` and
+      `computer-session.ts` as the flows. Its device key is the same secret as ours (X25519 key, then
+      Ed25519 seed). Steps:
+  - [ ] Vendor those modules and bundle them (esbuild) into `app/web/computers.js`, called from
+        Dart like `keystore.js`; this adds a Node step to `tools/build_web.sh`
+  - [ ] Connect this browser to a computer: paste the link `nexus devices phone` shows (its QR
+        code), compare codes, and the computer approves it
+  - [ ] List the computer's folders and start a session in one with a first message
+  - [ ] An e2e test against a real `nexus devices serve` built from source, as `conformance.yml`
+        builds the CLI
 
 ## Milestone 7 — easy to try, then hosted
 - [x] Docker image (amd64 + arm64, non-root, `/data` volume) published to GHCR from CI
