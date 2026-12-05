@@ -35,7 +35,30 @@ pub struct SyncState {
     threads: BTreeMap<String, Thread>,
 }
 
+/// How much one account's synced threads may hold, in bytes: the contract's 1 GiB unless
+/// `NECTERE_SESSION_STORE_MB` sets another size (a small server keeps sessions in memory).
+fn store_quota() -> usize {
+    static QUOTA: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *QUOTA.get_or_init(|| {
+        std::env::var("NECTERE_SESSION_STORE_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .map_or(1 << 30, |mb| mb.saturating_mul(1 << 20))
+    })
+}
+
+/// What an event counts against the quota: its sealed text (or its plaintext, for an unsealed
+/// one) and a little for the rest.
+fn event_size(e: &Value) -> usize {
+    128 + e["sealed"].as_str().map_or_else(|| e.to_string().len(), str::len)
+}
+
 impl SyncState {
+    /// The bytes this account's synced threads hold, as the quota counts them.
+    fn stored_bytes(&self) -> usize {
+        self.threads.values().flat_map(|t| &t.events).map(event_size).sum()
+    }
+
     /// Rebuilds the state the database holds (`store::Db::load`).
     pub fn restore(sessions: Vec<Value>, threads: Vec<(String, Value, Vec<Value>, Vec<Value>)>) -> SyncState {
         let threads = threads
@@ -349,6 +372,20 @@ pub async fn append_events(
             }
         }
     }
+    let adding: usize =
+        events.iter().enumerate().filter(|(i, _)| first + (*i as i64) >= stored).map(|(_, e)| event_size(e)).sum();
+    if adding > 0 && s.sync.stored_bytes() + adding > store_quota() {
+        if s.sync.threads.get(&id).is_some_and(|t| t.events.is_empty()) {
+            s.sync.threads.remove(&id); // made above for this request only
+        }
+        let mib = store_quota() >> 20;
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "session_store_full",
+            &format!("your synced threads would pass {mib} MiB: delete some"),
+        );
+    }
+    let thread = s.sync.threads.get_mut(&id).expect("created above");
     let mut appended = 0;
     for (i, e) in events.iter().enumerate() {
         if first + (i as i64) < stored {

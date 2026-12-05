@@ -113,7 +113,9 @@ Roadmap for nectere. Checked = done and verified.
       links, messages) readable, command status announced
 - [x] Rate limits per client address (all requests, and tighter for sign-in attempts), behind a
       proxy by `X-Forwarded-For`; unused sign-in codes dropped once they expire
-- [ ] Storage quotas per account before opening sign-up publicly
+- [x] Session store limit per account (the contract's 413 `session_store_full`, 1 GiB by default,
+      `NECTERE_SESSION_STORE_MB`)
+- [ ] Keep synced events on disk instead of in memory, so one small server holds many accounts
 
 ## Later
 - [ ] Remote access guide (TLS reverse proxy, Tailscale)

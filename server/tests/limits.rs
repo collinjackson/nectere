@@ -70,3 +70,76 @@ fn sign_in_attempts_are_limited_per_address() {
         assert_eq!(start_sign_in(&http, &base, None).status(), 200);
     }
 }
+
+#[test]
+fn an_accounts_synced_threads_are_capped() {
+    let port = 18891;
+    let base = format!("http://127.0.0.1:{port}");
+    let _srv = Server(
+        Command::new(env!("CARGO_BIN_EXE_nectere-server"))
+            .env("NECTERE_DATA", ":memory:")
+            .env("PORT", port.to_string())
+            .env("BIND", "127.0.0.1")
+            .env("PUBLIC_URL", &base)
+            .env("NECTERE_WEB_DIR", "/nonexistent")
+            .env("NECTERE_AUTO_APPROVE", "1")
+            .env("NECTERE_SESSION_STORE_MB", "1")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn nectere-server"),
+    );
+    let http = reqwest::blocking::Client::builder().timeout(Duration::from_secs(10)).build().unwrap();
+    for _ in 0..200 {
+        if http.get(format!("{base}/readyz")).send().is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let start: serde_json::Value =
+        http.post(format!("{base}/v1/auth/device")).json(&serde_json::json!({})).send().unwrap().json().unwrap();
+    let token: serde_json::Value = http
+        .post(format!("{base}/v1/auth/token"))
+        .json(&serde_json::json!({ "device_code": start["device_code"], "grant_type": "urn:ietf:params:oauth:grant-type:device_code" }))
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    let token = token["access_token"].as_str().unwrap().to_string();
+
+    // 64 KiB events: the 16th would pass 1 MiB.
+    let big = "x".repeat(64 * 1024);
+    let thread = "0190f2a0-0000-7000-8000-000000000001";
+    let post = |seq: i64| {
+        http.post(format!("{base}/v1/threads/{thread}/events"))
+            .bearer_auth(&token)
+            .json(&serde_json::json!({ "events": [{ "seq": seq, "at": 1, "agent": "claude", "kind": "text", "text": big }] }))
+            .send()
+            .unwrap()
+    };
+    let mut seq = 0;
+    loop {
+        let r = post(seq);
+        if r.status() == 413 {
+            let body: serde_json::Value = r.json().unwrap();
+            assert_eq!(body["error"]["code"], "session_store_full");
+            break;
+        }
+        assert_eq!(r.status(), 200, "event {seq}");
+        seq += 1;
+        assert!(seq < 40, "the store never filled");
+    }
+    assert!((14..=16).contains(&seq), "filled after {seq} events");
+
+    // A new thread is refused too, and is not left behind empty.
+    let other = "0190f2a0-0000-7000-8000-000000000002";
+    let r = http
+        .post(format!("{base}/v1/threads/{other}/events"))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({ "events": [{ "seq": 0, "at": 1, "agent": "claude", "kind": "text", "text": big }] }))
+        .send()
+        .unwrap();
+    assert_eq!(r.status(), 413);
+    let list: serde_json::Value = http.get(format!("{base}/v1/threads")).bearer_auth(&token).send().unwrap().json().unwrap();
+    assert_eq!(list["threads"].as_array().unwrap().len(), 1);
+}

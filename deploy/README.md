@@ -46,7 +46,8 @@ gcloud compute instances create nectere --zone=$Z --machine-type=e2-micro \
 ```
 
 Optional metadata `nectere-web-origins` sets `NECTERE_WEB_ORIGINS` (default
-`https://nectere-web.web.app`). To change the script, update the metadata
+`https://nectere-web.web.app`), and `nectere-session-store-mb` each account's session store (default
+200, since an e2-micro has 1 GB of memory). To change the script, update the metadata
 (`gcloud compute instances add-metadata nectere --metadata-from-file=startup-script=deploy/gce/startup.sh`);
 the next run picks it up. The owner token is in the instance metadata: read it into your password
 manager without printing it, for example

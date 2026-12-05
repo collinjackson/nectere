@@ -284,6 +284,7 @@ The server is configured through environment variables:
 | `NECTERE_AUTO_APPROVE` | off | Development and testing only. Set to `1`, `true` or `yes` to approve every sign-in instantly, with no approval page. Never turn it on for a server anyone else can reach. |
 | `NECTERE_OPEN_SIGNUP` | off | Testing only. Lets anyone get an API key from `POST /v1/tenants`, as Nexus's acceptance test does. |
 | `NECTERE_RATE_LIMIT` | on | Per-address rate limits: every request (600 at once, then 10 a second) and, more tightly, sign-in attempts and other writes that need no sign-in (20, then one every 20 seconds). Over a limit the server answers 429 with `Retry-After`. Requests from loopback are never limited. `off` turns limiting off. |
+| `NECTERE_SESSION_STORE_MB` | `1024` | How much one account's synced sessions may hold, in MiB. Past it, syncing more answers 413 `session_store_full` until some are deleted. The server keeps sessions in memory, so on a small machine set it well below the RAM. |
 | `NECTERE_TRUST_PROXY` | off | Behind a reverse proxy (Caddy, nginx, Fly.io), set to `1` so rate limits use the client address the proxy adds to `X-Forwarded-For` rather than the proxy's own. Leave it off when clients connect directly: they could then pick any address. |
 
 For example:

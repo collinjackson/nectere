@@ -15,6 +15,8 @@ HOST=$(md nectere-host)
 OWNER=$(md nectere-owner-token)
 IMAGE=ghcr.io/collinjackson/nectere:edge
 ORIGINS=$(md nectere-web-origins || echo https://nectere-web.web.app)
+# Sessions live in memory: keep each account well inside an e2-micro's 1 GB.
+STORE_MB=$(md nectere-session-store-mb || echo 200)
 
 command -v docker >/dev/null || { apt-get update && apt-get install -y docker.io; }
 systemctl enable --now docker
@@ -50,13 +52,13 @@ is_running() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = 
 docker pull -q "$IMAGE" >/dev/null
 want=$(docker image inspect -f '{{.Id}}' "$IMAGE")
 # What the container runs with; a change to the image or to these recreates it.
-config="$want $HOST $ORIGINS trust-proxy $(echo -n "$OWNER" | sha256sum | cut -c1-16)"
+config="$want $HOST $ORIGINS trust-proxy store=$STORE_MB $(echo -n "$OWNER" | sha256sum | cut -c1-16)"
 if [ "$(running_image nectere)" != "$want" ] || ! is_running nectere || [ "$(cat /var/lib/nectere-run.conf 2>/dev/null)" != "$config" ]; then
   echo "nectere: starting $IMAGE ($want)"
   docker rm -f nectere >/dev/null 2>&1 || true
   docker run -d --name nectere --restart=always --network nectere -v /var/lib/nectere:/data \
     -e BIND=0.0.0.0 -e PORT=8799 -e NECTERE_DATA=/data/server.db -e "PUBLIC_URL=https://$HOST" \
-    -e "NECTERE_WEB_ORIGINS=$ORIGINS" -e "NECTERE_OWNER_TOKEN=$OWNER" -e NECTERE_TRUST_PROXY=1 \
+    -e "NECTERE_WEB_ORIGINS=$ORIGINS" -e "NECTERE_OWNER_TOKEN=$OWNER" -e NECTERE_TRUST_PROXY=1 -e "NECTERE_SESSION_STORE_MB=$STORE_MB" \
     "$IMAGE" >/dev/null
   echo "$config" > /var/lib/nectere-run.conf
   docker image prune -f >/dev/null
