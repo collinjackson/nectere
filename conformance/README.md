@@ -26,5 +26,5 @@ the test then reports.
 `.github/workflows/conformance.yml` builds the `nexus` CLI's own two-device acceptance test
 (`apps/cli/tests/session_sync_e2e.rs`) from source at the same commit and runs it with
 nectere-server as the gateway. It pairs the CLI by code, syncs a `nexus claude` session, and checks
-that a second device decrypts every event. It is expected to fail until session sync is built;
-it runs as a signal and does not block merges.
+that a second device decrypts every event, and that the server held only ciphertext. It passes;
+the job fails if that regresses.

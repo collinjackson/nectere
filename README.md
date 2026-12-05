@@ -2,6 +2,7 @@
 
 [![ci](https://github.com/collinjackson/nectere/actions/workflows/ci.yml/badge.svg)](https://github.com/collinjackson/nectere/actions/workflows/ci.yml)
 [![interop](https://github.com/collinjackson/nectere/actions/workflows/interop.yml/badge.svg)](https://github.com/collinjackson/nectere/actions/workflows/interop.yml)
+[![conformance](https://github.com/collinjackson/nectere/actions/workflows/conformance.yml/badge.svg)](conformance/README.md)
 [![license: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
 nectere is an open gateway server for the Nexus coding-agent protocol that you host yourself. The
@@ -9,8 +10,9 @@ official [`nexus` CLI](https://github.com/nexus-xyz/nexus) can sign in to it ins
 hosted service. It comes with its own web app, served by the server itself, and a small CLI,
 `nectere`.
 
-It is early software: sign-in, device pairing and approving further devices work today; session
-sync and control do not yet. Read [Current limitations](#current-limitations) before relying on it.
+It is early software. Sign-in, device pairing, approving further devices, and end-to-end
+encrypted session sync work today: the `nexus` CLI's own two-device sync test passes against
+nectere in CI. Viewing synced sessions in the web app, and controlling sessions, do not yet. Read [Current limitations](#current-limitations) before relying on it.
 
 Not affiliated with or endorsed by Nexus Laboratories. "Nexus" names the protocol nectere is
 compatible with.
@@ -229,7 +231,7 @@ CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are
 - **The web app keeps its device key in local storage**, readable by any script on the server's
   origin. A non-extractable key is planned.
 - **Not implemented yet:**
-  - session sync
+  - viewing synced sessions in the web app
   - driving or controlling sessions
   - product modules (`nexus status` shows none)
   - a phone app

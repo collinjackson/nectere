@@ -15,7 +15,6 @@ Roadmap for nectere. Checked = done and verified.
   `openapi.json` contract and code — plus observed wire behavior. Nothing from private sources.
 - Reuse the vendored `e2e` crypto rather than reimplementing it.
 - Every client can choose its server.
-- Open source from day one under a codename; we may rename later.
 
 ## Milestone 1 — crypto
 - [x] Vendor `nexus-client::e2e` verbatim (MIT) into `crypto/`
@@ -38,7 +37,7 @@ Roadmap for nectere. Checked = done and verified.
 - [x] `/readyz`, `POST /v1/tenants` (API key), `GET|PUT /v1/orgs/settings`
 - [x] `conformance.yml` runs the `nexus` repo's own two-device acceptance test
       (`apps/cli/tests/session_sync_e2e.rs`, MIT, built from source) against nectere-server
-- [ ] Pass it: pair by code, sync a `nexus claude` session, a second device decrypts every event
+- [x] Pass it: pair by code, sync a `nexus claude` session, a second device decrypts every event
 - [ ] Real accounts (today everyone is `you@localhost`)
 - [ ] Persist state (today in memory)
 - [ ] Revoke a device (`nexus devices revoke`)

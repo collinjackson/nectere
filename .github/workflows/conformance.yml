@@ -3,8 +3,8 @@ name: conformance
 # Runs the `nexus` CLI's own two-device acceptance test (apps/cli/tests/session_sync_e2e.rs, MIT)
 # with nectere-server as the gateway. The test is built from source at a pinned commit.
 # It pairs the CLI by code, syncs a `nexus claude` session (with a stand-in `claude`), and checks a
-# second device decrypts every event. Expected to fail until session sync exists: it is a signal,
-# not a merge gate. The job summary shows how far it got and which endpoints were missing.
+# second device decrypts every event. It passes; the job fails if that regresses. The job summary
+# lists the endpoints the test called that nectere does not implement.
 
 on:
   push:
@@ -51,7 +51,6 @@ jobs:
 
       - name: Run it against nectere-server
         id: run
-        continue-on-error: true
         working-directory: nexus-src
         env:
           NEXUS_SYNC_E2E_GATEWAY: ${{ github.workspace }}/target/debug/nectere-server
@@ -70,7 +69,7 @@ jobs:
             echo
             if [ "${{ steps.run.outcome }}" = success ]; then echo "**PASSED**"; else echo "**Not passing yet.**"; fi
             echo
-            echo "Endpoints nectere does not implement yet, as the test called them:"
+            echo "Endpoints the test called that nectere does not implement (optional for it to pass):"
             echo '```'
             grep -oE '^<-- 404 Not Found [A-Z]+ [^ ?]+' e2e.log | sed 's/^<-- 404 Not Found //' | sort | uniq -c || true
             echo '```'
