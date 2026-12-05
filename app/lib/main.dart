@@ -202,6 +202,15 @@ class _HomeState extends State<Home> {
   String? error;
   Timer? timer;
   Map<String, dynamic>? handover; // the opened handover, once this browser is approved
+  Sessions? hub; // the sessions, once this browser is trusted
+  String? selected; // the session open beside the list (wide layout)
+  final changes = ValueNotifier(0); // bumped on every change, so pages pushed from here rebuild too
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    changes.value++;
+  }
 
   @override
   void initState() {
@@ -212,7 +221,15 @@ class _HomeState extends State<Home> {
   @override
   void dispose() {
     timer?.cancel();
+    hub?.dispose();
+    changes.dispose();
     super.dispose();
+  }
+
+  void _dropSessions() {
+    hub?.dispose();
+    hub = null;
+    selected = null;
   }
 
   void _startRefreshing() {
@@ -245,6 +262,13 @@ class _HomeState extends State<Home> {
         setState(() {
           who = (w['email'] ?? w['user_id'] ?? '') as String;
           devices = list;
+          final saved = Saved.device;
+          if (saved != null && _mine?.state == 'trusted') {
+            hub ??= Sessions(api, Me(saved.id, saved.secret), list);
+            hub!.devices = list;
+          } else {
+            _dropSessions();
+          }
         });
         _checkHandover();
       });
@@ -274,6 +298,7 @@ class _HomeState extends State<Home> {
       api.token = null;
       who = null;
       devices = [];
+      _dropSessions();
     });
   }
 
@@ -286,7 +311,10 @@ class _HomeState extends State<Home> {
 
   void _forget() {
     Saved.device = null;
-    setState(() => handover = null);
+    setState(() {
+      handover = null;
+      _dropSessions();
+    });
   }
 
   Device? get _mine {
@@ -366,6 +394,8 @@ class _HomeState extends State<Home> {
 
   @override
   Widget build(BuildContext context) {
+    final h = hub;
+    if (api.token != null && h != null) return _workspace(context, h);
     final signedIn = api.token != null;
     return Scaffold(
       appBar: AppBar(
@@ -375,46 +405,142 @@ class _HomeState extends State<Home> {
           if (signedIn) TextButton(onPressed: _signOut, child: const Text('Sign out')),
         ],
       ),
-      body: Center(
+      body: _page([
+        _serverRow(context),
+        const SizedBox(height: 12),
+        if (error != null) _errorCard(context),
+        if (!signedIn)
+          _signInCard(context)
+        else ...[
+          _thisBrowserCard(context),
+          _devicesCard(context),
+          AccountCard(api: api),
+          PeopleCard(api: api),
+        ],
+      ]),
+    );
+  }
+
+  Widget _page(List<Widget> children) => Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640),
-          child: ListView(padding: const EdgeInsets.all(16), children: [
-            Row(children: [
+          child: ListView(padding: const EdgeInsets.all(16), children: children),
+        ),
+      );
+
+  Widget _serverRow(BuildContext context) => Row(children: [
+        Expanded(
+          child: Text('Server: ${api.base.origin} · build $commit', style: Theme.of(context).textTheme.bodySmall),
+        ),
+        if (hosted)
+          TextButton(
+            onPressed: () {
+              web.window.localStorage.removeItem('nectere.server');
+              web.window.location.reload();
+            },
+            child: const Text('Change server'),
+          ),
+      ]);
+
+  Widget _errorCard(BuildContext context) => Card(
+        // Each title, text and control is its own accessibility node (Card merges them by default).
+        semanticContainer: false,
+        color: Theme.of(context).colorScheme.errorContainer,
+        child: Padding(padding: const EdgeInsets.all(12), child: Text(error!)),
+      );
+
+  int get _waitingDevices => devices.where((d) => d.state == 'pending').length;
+
+  /// Once this browser is trusted: the sessions, side by side with the open one on a wide screen.
+  Widget _workspace(BuildContext context, Sessions h) {
+    final waiting = _waitingDevices;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('nectere'),
+        actions: [
+          IconButton(tooltip: 'Settings', icon: const Icon(Icons.settings_outlined), onPressed: _openSettings),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (error != null) _errorCard(context),
+        if (waiting > 0)
+          MaterialBanner(
+            leading: const Icon(Icons.devices_other),
+            content: Text(waiting == 1 ? 'A new device is waiting for your approval.' : '$waiting new devices are waiting for your approval.'),
+            actions: [TextButton(onPressed: _openSettings, child: const Text('Review'))],
+          ),
+        Expanded(
+          child: LayoutBuilder(builder: (context, size) {
+            if (size.maxWidth < 840) {
+              return SessionList(hub: h, selected: null, onOpen: (id) => _openSession(context, h, id));
+            }
+            final open = selected;
+            return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SizedBox(width: 340, child: SessionList(hub: h, selected: open, onOpen: (id) => setState(() => selected = id))),
+              const VerticalDivider(width: 1),
               Expanded(
-                child: Text('Server: ${api.base.origin} · build $commit', style: Theme.of(context).textTheme.bodySmall),
+                child: open == null
+                    ? Center(child: Text('Choose a session to read and drive it.', style: Theme.of(context).textTheme.bodyMedium))
+                    : SessionView(hub: h, threadId: open),
               ),
-              if (hosted)
-                TextButton(
-                  onPressed: () {
-                    web.window.localStorage.removeItem('nectere.server');
-                    web.window.location.reload();
-                  },
-                  child: const Text('Change server'),
-                ),
-            ]),
-            const SizedBox(height: 12),
-            if (error != null)
-              Card(
-      // Each title, text and control is its own accessibility node (Card merges them by default).
-      semanticContainer: false,
-      
-                color: Theme.of(context).colorScheme.errorContainer,
-                child: Padding(padding: const EdgeInsets.all(12), child: Text(error!)),
+            ]);
+          }),
+        ),
+      ]),
+    );
+  }
+
+  /// A narrow screen: the session on its own page.
+  void _openSession(BuildContext context, Sessions h, String id) {
+    final data = h.data(id);
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => Scaffold(
+        appBar: AppBar(
+          title: ListenableBuilder(
+            listenable: data,
+            builder: (context, _) => Text(
+              [data.title ?? 'Session', data.project].whereType<String>().join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+        body: SessionView(hub: h, threadId: id, showTitle: false),
+      ),
+    ));
+  }
+
+  void _openSettings() {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => ValueListenableBuilder(
+        valueListenable: changes,
+        builder: (context, _, _) => Scaffold(
+          appBar: AppBar(
+            title: const Text('Settings'),
+            actions: [
+              if (who != null) Padding(padding: const EdgeInsets.only(right: 8), child: Center(child: Text(who!))),
+              TextButton(
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  _signOut();
+                },
+                child: const Text('Sign out'),
               ),
-            if (!signedIn)
-              _signInCard(context)
-            else ...[
-              _thisBrowserCard(context),
-              if (_mine?.state == 'trusted')
-                SessionsCard(api: api, me: Me(Saved.device!.id, Saved.device!.secret), devices: devices),
-              _devicesCard(context),
-              AccountCard(api: api),
-              PeopleCard(api: api),
             ],
+          ),
+          body: _page([
+            _serverRow(context),
+            const SizedBox(height: 12),
+            if (error != null) _errorCard(context),
+            _devicesCard(context),
+            _thisBrowserCard(context),
+            AccountCard(api: api),
+            PeopleCard(api: api),
           ]),
         ),
       ),
-    );
+    ));
   }
 
   Widget _signInCard(BuildContext context) {

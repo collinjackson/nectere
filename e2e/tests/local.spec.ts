@@ -22,10 +22,12 @@ test('drive a session from the web app', async ({ page, baseURL }) => {
     await page.goto('/');
     await signIn(page, withOwnerToken(owner!));
     await page.getByRole('button', { name: 'Pair this browser' }).click();
-    await expect(page.getByText('trusted').first()).toBeVisible();
+    // The first device is trusted at once, and the app opens on the sessions.
+    await expect(page.getByText('Nothing needs you')).toBeVisible();
   });
 
-  await test.step('create an invite link', async () => {
+  await test.step('create an invite link (in Settings)', async () => {
+    await page.getByRole('button', { name: 'Settings' }).click();
     await page.getByRole('button', { name: 'Create invite link' }).click();
     await expect(page.getByText(/\/invite\/[0-9a-f]{64}/)).toBeVisible();
   });
@@ -40,10 +42,12 @@ test('drive a session from the web app', async ({ page, baseURL }) => {
     await expect(page.getByText(code).first()).toBeVisible(); // the dialog shows the same code
     await page.getByRole('button', { name: 'Codes match — approve' }).click();
     await runnerSays('synced');
+    await page.getByRole('button', { name: 'Back' }).click();
   });
 
-  await test.step('open the session, decrypted in the browser', async () => {
-    await page.getByText(/claude · \d+ events/).click();
+  await test.step('the session waiting on an approval is listed under Needs you', async () => {
+    await expect(page.getByText('Needs you', { exact: true })).toBeVisible();
+    await page.getByText('Try phone control').click(); // the session's title, from its sealed envelope
     await expect(page.getByText('Fix the flaky test')).toBeVisible();
     await expect(page.getByText('The agent asks to use Bash')).toBeVisible();
   });
@@ -53,6 +57,7 @@ test('drive a session from the web app', async ({ page, baseURL }) => {
     await runnerSays('"decision":"allow"');
     await expect(page.getByText('(fake runner) approval answered: "allow"')).toBeVisible();
     await expect(page.getByText('Last command: completed').first()).toBeVisible();
+    await expect(page.getByText('Nothing needs you')).toBeVisible();
   });
 
   await test.step('send a message', async () => {

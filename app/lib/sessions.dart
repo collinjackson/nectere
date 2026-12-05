@@ -1,4 +1,4 @@
-// Synced sessions: the list, and one session decrypted in this browser.
+// Synced sessions: the list, and one session decrypted in this browser and driven from it.
 //
 // The server stores sealed events and, per device, a copy of each thread's content key locked to
 // that device and signed by the device that sent it. This browser checks each copy's signature
@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'live.dart';
 import 'markdown.dart';
 import 'readable.dart';
 import 'crypto.dart' as crypto;
@@ -22,101 +23,276 @@ class Me {
   final String secret;
 }
 
-class SessionsCard extends StatefulWidget {
-  const SessionsCard({super.key, required this.api, required this.me, required this.devices});
-  final Api api;
-  final Me me;
-  final List<Device> devices;
+typedef EventRow = ({int seq, Map<String, dynamic>? event, String? error});
 
-  @override
-  State<SessionsCard> createState() => _SessionsCardState();
-}
+/// One session, decrypted as far as it has been read. Reading more appends; nothing is read twice.
+class SessionData extends ChangeNotifier {
+  SessionData(this.hub, this.threadId);
+  final Sessions hub;
+  final String threadId;
 
-class _SessionsCardState extends State<SessionsCard> {
-  List<Map<String, dynamic>> threads = [];
-  Timer? timer;
+  final List<EventRow> rows = [];
+  final Map<String, Map<String, String>> _copies = {};
+  Map<String, dynamic>? thread; // title, project_name, ... from the plaintext envelope
+  int lastSeq = -1;
   String? error;
+  bool _busy = false;
+  bool _again = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
-    timer = Timer.periodic(const Duration(seconds: 5), (_) => _load());
-  }
-
-  @override
-  void dispose() {
-    timer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      final t = await widget.api.threads();
-      if (mounted) {
-        setState(() {
-          threads = t;
-          error = null;
-        });
+  /// What the list calls this session: its title, else the first thing the person asked.
+  String? get title {
+    final t = thread?['title'];
+    if (t is String && t.trim().isNotEmpty) return t.trim();
+    for (final r in rows) {
+      final e = r.event;
+      if (e?['kind'] == 'user' && e?['text'] is String) {
+        final line = (e!['text'] as String).trim().split('\n').first;
+        if (line.isNotEmpty) return line.length > 80 ? '${line.substring(0, 80)}…' : line;
       }
+    }
+    return null;
+  }
+
+  String? get project => thread?['project_name'] as String?;
+
+  /// Approvals the agent is waiting on in the current turn (as Nexus's phone works them out).
+  List<Map<String, dynamic>> get pendingApprovals {
+    final pending = <String, Map<String, dynamic>>{};
+    for (final r in rows) {
+      final e = r.event;
+      if (e == null) continue;
+      switch (e['kind']) {
+        case 'approval':
+          pending['${e['requestId']}'] = e;
+        case 'approvalResolved':
+          pending.remove('${e['requestId']}');
+        case 'turnEnd' || 'turnStart':
+          pending.clear();
+      }
+    }
+    return pending.values.toList();
+  }
+
+  /// Reads and opens the events after [lastSeq]. A call while one runs makes that one read again.
+  Future<void> sync() async {
+    if (_busy) {
+      _again = true;
+      return;
+    }
+    _busy = true;
+    try {
+      do {
+        _again = false;
+        await _readAll();
+      } while (_again);
+      error = null;
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      error = '$e';
+    } finally {
+      _busy = false;
+      notifyListeners();
     }
   }
 
+  Future<void> _readAll() async {
+    while (true) {
+      final page = await hub.api.events(threadId, after: lastSeq);
+      final events = (page['events'] as List).cast<Map<String, dynamic>>();
+      if (events.isEmpty) return;
+      await _fetchCopies(events);
+      final opened = crypto.openEvents(
+        secret: hub.me.secret,
+        deviceId: hub.me.id,
+        threadId: threadId,
+        copies: _copies,
+        events: events.map((e) => {'seq': e['seq'], 'keyVersion': e['keyVersion'], 'sealed': e['sealed']}).toList(),
+      );
+      for (final o in opened) {
+        final seq = o['seq'] as int;
+        if (o['plaintext'] case final String p) {
+          final envelope = jsonDecode(p) as Map<String, dynamic>;
+          thread = (envelope['thread'] as Map?)?.cast<String, dynamic>() ?? thread;
+          final ev = envelope['event_json'];
+          rows.add((seq: seq, event: (ev is String ? jsonDecode(ev) : ev) as Map<String, dynamic>, error: null));
+        } else {
+          rows.add((seq: seq, event: null, error: o['error'] as String?));
+        }
+        lastSeq = seq;
+      }
+      notifyListeners();
+      if (page['more'] != true) return;
+    }
+  }
+
+  /// This device's key copy for each key version on the page, with the sender's signing key from the
+  /// trusted device list.
+  Future<void> _fetchCopies(List<Map<String, dynamic>> events) async {
+    final versions = events.map((e) => e['keyVersion']).whereType<int>().toSet();
+    for (final v in versions) {
+      if (_copies.containsKey('$v')) continue;
+      final copy = await hub.api.threadKey(threadId, hub.me.id, v);
+      final sender = hub.devices.where((d) => d.id == copy['senderDeviceId'] && d.state == 'trusted').firstOrNull;
+      if (sender?.signingKey == null) {
+        throw 'The key for this session was sent by a device this browser does not trust.';
+      }
+      _copies['$v'] = {
+        'lockedKey': copy['lockedKey'] as String,
+        'signature': copy['signature'] as String,
+        'senderSigningKey': sender!.signingKey!,
+      };
+    }
+  }
+}
+
+/// Every session of this account: the server's list, and the recent ones read and opened, so the
+/// list can name them and say which are waiting on you.
+class Sessions extends ChangeNotifier {
+  Sessions(this.api, this.me, this.devices) {
+    refresh();
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) => refresh());
+  }
+
+  /// How many of the most recent sessions are read in the background.
+  static const _readAhead = 30;
+
+  final Api api;
+  final Me me;
+  List<Device> devices;
+  List<Map<String, dynamic>> threads = [];
+  final Map<String, SessionData> _data = {};
+  String? error;
+  bool loaded = false;
+  Timer? _timer;
+  bool _disposed = false;
+
+  SessionData data(String id) => _data.putIfAbsent(id, () => SessionData(this, id)..addListener(_changed));
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> refresh() async {
+    try {
+      threads = await api.threads();
+      error = null;
+    } catch (e) {
+      error = '$e';
+    }
+    if (_disposed) return;
+    loaded = true;
+    notifyListeners();
+    for (final t in threads.take(_readAhead)) {
+      final d = data(t['threadId'] as String);
+      final last = t['lastSeq'];
+      if (last is int && last > d.lastSeq) unawaited(d.sync());
+    }
+  }
+
+  bool running(Map<String, dynamic> t) => t['status'] == 'running';
+
+  /// Sessions with an approval waiting, newest first.
+  List<Map<String, dynamic>> get needsYou =>
+      threads.where((t) => _data[t['threadId']]?.pendingApprovals.isNotEmpty ?? false).toList();
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _timer?.cancel();
+    super.dispose();
+  }
+}
+
+/// "3m ago" for an RFC 3339 time.
+String ago(Object? when) {
+  final t = when is String ? DateTime.tryParse(when) : null;
+  if (t == null) return '';
+  final d = DateTime.now().difference(t);
+  if (d.inSeconds < 45) return 'just now';
+  if (d.inMinutes < 60) return '${d.inMinutes}m ago';
+  if (d.inHours < 24) return '${d.inHours}h ago';
+  if (d.inDays < 7) return '${d.inDays}d ago';
+  return '${t.year}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}';
+}
+
+/// The session list: what needs you first, then everything by latest activity.
+class SessionList extends StatelessWidget {
+  const SessionList({super.key, required this.hub, required this.selected, required this.onOpen});
+  final Sessions hub;
+  final String? selected;
+  final void Function(String threadId) onOpen;
+
   @override
   Widget build(BuildContext context) {
-    return Card(
-      // Each title, text and control is its own accessibility node (Card merges them by default).
-      semanticContainer: false,
-      
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Sessions', style: Theme.of(context).textTheme.titleLarge),
-          if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          if (threads.isEmpty)
+    return ListenableBuilder(
+      listenable: hub,
+      builder: (context, _) {
+        final t = Theme.of(context);
+        final waiting = hub.needsYou;
+        final waitingIds = {for (final w in waiting) w['threadId']};
+        final rest = hub.threads.where((x) => !waitingIds.contains(x['threadId'])).toList();
+        return ListView(padding: const EdgeInsets.symmetric(vertical: 8), children: [
+          if (hub.error != null)
+            Padding(padding: const EdgeInsets.all(12), child: Text(hub.error!, style: TextStyle(color: t.colorScheme.error))),
+          _heading(context, waiting.isEmpty ? 'Nothing needs you' : 'Needs you'),
+          for (final x in waiting) _row(context, x, needsYou: true),
+          if (waiting.isEmpty && hub.loaded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text('All caught up.', style: t.textTheme.bodySmall),
+            ),
+          _heading(context, 'Sessions'),
+          if (hub.loaded && hub.threads.isEmpty)
             const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Text('No synced sessions yet. Run `nexus claude` on a paired computer.'),
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: Text('No sessions yet. Run `nexus claude` on a paired computer and send it a message.'),
             ),
-          for (final t in threads)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(t['status'] == 'running' ? Icons.play_circle : Icons.chat_bubble_outline),
-              title: Text('${t['agent'] ?? 'session'} · ${(t['lastSeq'] ?? -1) + 1} events'),
-              subtitle: Text('${t['status'] ?? ''} · ${t['updatedAt']}'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => SessionPage(api: widget.api, me: widget.me, devices: widget.devices, threadId: t['threadId']),
-              )),
-            ),
-        ]),
+          for (final x in rest) _row(context, x),
+        ]);
+      },
+    );
+  }
+
+  Widget _heading(BuildContext context, String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        child: Semantics(header: true, child: Text(text, style: Theme.of(context).textTheme.titleSmall)),
+      );
+
+  Widget _row(BuildContext context, Map<String, dynamic> x, {bool needsYou = false}) {
+    final t = Theme.of(context);
+    final id = x['threadId'] as String;
+    final d = hub.data(id);
+    final live = hub.running(x);
+    final bits = [d.project, x['agent'], ago(x['lastEventAt'] ?? x['updatedAt'])].whereType<String>().where((s) => s.isNotEmpty);
+    return ListTile(
+      selected: id == selected,
+      leading: Icon(
+        needsYou ? Icons.pan_tool_alt_outlined : (live ? Icons.circle : Icons.circle_outlined),
+        size: needsYou ? 22 : 12,
+        color: needsYou ? t.colorScheme.tertiary : (live ? Colors.green : t.colorScheme.outline),
+        semanticLabel: needsYou ? 'waiting for you' : (live ? 'running' : 'not running'),
       ),
+      title: Text(d.title ?? '${x['agent'] ?? 'Session'} session', maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(bits.join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis),
+      onTap: () => onOpen(id),
     );
   }
 }
 
-class SessionPage extends StatefulWidget {
-  const SessionPage({super.key, required this.api, required this.me, required this.devices, required this.threadId});
-  final Api api;
-  final Me me;
-  final List<Device> devices;
+/// One session: its conversation, what it is waiting on, and the controls to drive it.
+class SessionView extends StatefulWidget {
+  const SessionView({super.key, required this.hub, required this.threadId, this.showTitle = true});
+  final Sessions hub;
   final String threadId;
+  final bool showTitle;
 
   @override
-  State<SessionPage> createState() => _SessionPageState();
+  State<SessionView> createState() => _SessionViewState();
 }
 
-class _SessionPageState extends State<SessionPage> {
-  /// Opened events in order: the decoded event, or an error for one that would not open.
-  final List<({int seq, Map<String, dynamic>? event, String? error})> rows = [];
-  final Map<String, Map<String, String>> copies = {};
-  Map<String, dynamic>? thread; // title, project_name, ... from the plaintext envelope
-  int lastSeq = -1;
-  String? error;
+class _SessionViewState extends State<SessionView> {
+  late SessionData data;
+  LiveStream? live;
   Timer? timer;
-  bool busy = false;
 
   // Phone control: the session's lease, and what this page sent.
   Map<String, dynamic>? control; // {runnerDeviceId, enabled, expiresAt, serverTime}
@@ -129,13 +305,52 @@ class _SessionPageState extends State<SessionPage> {
   @override
   void initState() {
     super.initState();
-    _poll();
-    timer = Timer.periodic(const Duration(seconds: 2), (_) => _poll());
+    _open();
+  }
+
+  @override
+  void didUpdateWidget(SessionView old) {
+    super.didUpdateWidget(old);
+    if (old.threadId != widget.threadId) {
+      _close();
+      control = null;
+      lastCommandId = lastCommandState = controlNote = null;
+      composer.clear();
+      _open();
+    }
+  }
+
+  void _open() {
+    data = widget.hub.data(widget.threadId);
+    unawaited(data.sync());
+    unawaited(_pollControl());
+    // The live stream says when there is more to read; the timer covers the control lease, command
+    // states, and a stream that cannot connect.
+    final token = widget.hub.api.token;
+    if (token != null) {
+      live = LiveStream(
+        () => widget.hub.api.base.resolve('/v1/threads/${widget.threadId}/stream?after=${data.lastSeq}'),
+        token,
+        (event, _) {
+          if (event == 'thread') unawaited(data.sync());
+        },
+      )..start();
+    }
+    timer = Timer.periodic(const Duration(seconds: 3), (_) {
+      unawaited(_pollControl());
+      unawaited(data.sync());
+    });
+  }
+
+  void _close() {
+    live?.close();
+    live = null;
+    timer?.cancel();
   }
 
   @override
   void dispose() {
-    timer?.cancel();
+    _close();
     composer.dispose();
     super.dispose();
   }
@@ -158,17 +373,19 @@ class _SessionPageState extends State<SessionPage> {
   }
 
   Future<void> _pollControl() async {
+    final id = widget.threadId;
     try {
-      final c = await widget.api.control(widget.threadId);
-      controlFetchedAt = DateTime.now().millisecondsSinceEpoch;
+      final c = await widget.hub.api.control(id);
+      final fetchedAt = DateTime.now().millisecondsSinceEpoch;
       String? state;
       if (lastCommandId != null) {
-        final cmd = await widget.api.commandState(widget.threadId, lastCommandId!);
+        final cmd = await widget.hub.api.commandState(id, lastCommandId!);
         state = cmd['state'] as String?;
       }
-      if (mounted) {
+      if (mounted && id == widget.threadId) {
         setState(() {
           control = c;
+          controlFetchedAt = fetchedAt;
           if (state != null) lastCommandState = state;
         });
       }
@@ -182,22 +399,22 @@ class _SessionPageState extends State<SessionPage> {
     final c = control;
     if (!_controllable || c == null) return;
     final runnerId = c['runnerDeviceId'] as String;
-    final runner = widget.devices.where((d) => d.id == runnerId && d.state == 'trusted').firstOrNull;
+    final runner = widget.hub.devices.where((d) => d.id == runnerId && d.state == 'trusted').firstOrNull;
     if (runner == null) {
       setState(() => controlNote = 'The computer running this session is not one of your trusted devices.');
       return;
     }
     try {
       final envelope = crypto.sealCommand(
-        secret: widget.me.secret,
-        senderId: widget.me.id,
+        secret: widget.hub.me.secret,
+        senderId: widget.hub.me.id,
         runnerId: runnerId,
         runnerEncryptionKey: runner.encryptionKey,
         threadId: widget.threadId,
         action: action,
         expiresAt: _serverNow() + 60000,
       );
-      final sent = await widget.api.sendCommand(widget.threadId, envelope);
+      final sent = await widget.hub.api.sendCommand(widget.threadId, envelope);
       setState(() {
         lastCommandId = envelope['id'] as String;
         lastCommandState = (sent['state'] as String?) ?? 'queued';
@@ -209,133 +426,119 @@ class _SessionPageState extends State<SessionPage> {
     }
   }
 
-  /// Approvals the agent is waiting on in the current turn (as Nexus's phone works them out).
-  List<Map<String, dynamic>> get _pendingApprovals {
-    final pending = <String, Map<String, dynamic>>{};
-    for (final r in rows) {
-      final e = r.event;
-      if (e == null) continue;
-      switch (e['kind']) {
-        case 'approval':
-          pending['${e['requestId']}'] = e;
-        case 'approvalResolved':
-          pending.remove('${e['requestId']}');
-        case 'turnEnd' || 'turnStart':
-          pending.clear();
-      }
-    }
-    return pending.values.toList();
-  }
-
-  Future<void> _poll() async {
-    unawaited(_pollControl());
-    if (busy) return;
-    busy = true;
-    try {
-      while (true) {
-        final page = await widget.api.events(widget.threadId, after: lastSeq);
-        final events = (page['events'] as List).cast<Map<String, dynamic>>();
-        if (events.isEmpty) break;
-        await _fetchCopies(events);
-        final opened = crypto.openEvents(
-          secret: widget.me.secret,
-          deviceId: widget.me.id,
-          threadId: widget.threadId,
-          copies: copies,
-          events: events.map((e) => {'seq': e['seq'], 'keyVersion': e['keyVersion'], 'sealed': e['sealed']}).toList(),
-        );
-        setState(() {
-          for (final o in opened) {
-            final seq = o['seq'] as int;
-            if (o['plaintext'] case final String p) {
-              final envelope = jsonDecode(p) as Map<String, dynamic>;
-              thread = (envelope['thread'] as Map?)?.cast<String, dynamic>() ?? thread;
-              final ev = envelope['event_json'];
-              rows.add((seq: seq, event: (ev is String ? jsonDecode(ev) : ev) as Map<String, dynamic>, error: null));
-            } else {
-              rows.add((seq: seq, event: null, error: o['error'] as String?));
-            }
-            lastSeq = seq;
-          }
-          error = null;
-        });
-        if (page['more'] != true) break;
-      }
-    } catch (e) {
-      if (mounted) setState(() => error = '$e');
-    } finally {
-      busy = false;
-    }
-  }
-
-  /// This device's key copy for each key version on the page, with the sender's signing key from the
-  /// trusted device list.
-  Future<void> _fetchCopies(List<Map<String, dynamic>> events) async {
-    final versions = events.map((e) => e['keyVersion']).whereType<int>().toSet();
-    for (final v in versions) {
-      if (copies.containsKey('$v')) continue;
-      final copy = await widget.api.threadKey(widget.threadId, widget.me.id, v);
-      final sender = widget.devices.where((d) => d.id == copy['senderDeviceId'] && d.state == 'trusted').firstOrNull;
-      if (sender?.signingKey == null) {
-        throw 'The key for this session was sent by a device this browser does not trust.';
-      }
-      copies['$v'] = {
-        'lockedKey': copy['lockedKey'] as String,
-        'signature': copy['signature'] as String,
-        'senderSigningKey': sender!.signingKey!,
-      };
-    }
+  void _send() {
+    final text = composer.text.trim();
+    if (text.isNotEmpty) _command({'kind': 'send', 'text': text});
   }
 
   @override
   Widget build(BuildContext context) {
-    final title = (thread?['title'] as String?) ?? 'Session';
-    final project = thread?['project_name'] as String?;
-    return Scaffold(
-      appBar: AppBar(title: Text(project == null ? title : '$title · $project')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760),
-          child: ListView(padding: const EdgeInsets.all(12), children: [
-            if (error != null)
-              Card(
-      // Each title, text and control is its own accessibility node (Card merges them by default).
-      semanticContainer: false,
-      
-                color: Theme.of(context).colorScheme.errorContainer,
-                child: Padding(padding: const EdgeInsets.all(12), child: Text(error!)),
-              ),
+    return ListenableBuilder(
+      listenable: data,
+      builder: (context, _) {
+        final t = Theme.of(context);
+        final items = _items(data.rows);
+        final approvals = _controllable ? data.pendingApprovals : const <Map<String, dynamic>>[];
+        final title = data.title ?? 'Session';
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (widget.showTitle)
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text('End-to-end encrypted. Opened in this browser.', style: Theme.of(context).textTheme.bodySmall),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Semantics(
+                header: true,
+                child: Text(data.project == null ? title : '$title · ${data.project}',
+                    style: t.textTheme.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
             ),
-            for (final r in rows) _EventRow(seq: r.seq, event: r.event, error: r.error),
-            if (_controllable)
-              for (final a in _pendingApprovals) _approvalCard(context, a),
-            const SizedBox(height: 12),
-            _controls(context),
-          ]),
-        ),
-      ),
+          if (data.error != null)
+            Container(
+              color: t.colorScheme.errorContainer,
+              padding: const EdgeInsets.all(12),
+              child: Text(data.error!),
+            ),
+          // Newest at the bottom, and the view stays there as events arrive (a reversed list).
+          Expanded(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 820),
+                child: ListView.builder(
+                  reverse: true,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  itemCount: items.length + 1,
+                  itemBuilder: (context, i) {
+                    if (i == items.length) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text('End-to-end encrypted. Opened in this browser.', style: t.textTheme.bodySmall),
+                      );
+                    }
+                    return items[items.length - 1 - i];
+                  },
+                ),
+              ),
+            ),
+          ),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 820),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  for (final a in approvals) _approvalCard(context, a),
+                  _controls(context),
+                ]),
+              ),
+            ),
+          ),
+        ]);
+      },
     );
+  }
+
+  /// The rows to draw: a tool call and its result become one row; bookkeeping is left out.
+  List<Widget> _items(List<EventRow> rows) {
+    final results = <Object?, Map<String, dynamic>>{};
+    final toolIds = <Object?>{};
+    for (final r in rows) {
+      final e = r.event;
+      if (e?['kind'] == 'toolResult') results[e!['id']] = e;
+      if (e?['kind'] == 'tool') toolIds.add(e!['id']);
+    }
+    final out = <Widget>[];
+    for (final r in rows) {
+      final e = r.event;
+      if (e?['kind'] == 'toolResult' && toolIds.contains(e!['id'])) continue;
+      if (e?['kind'] == 'tool') {
+        out.add(_ToolRow(tool: e!, result: results[e['id']]));
+        continue;
+      }
+      out.add(_EventView(seq: r.seq, event: e, error: r.error));
+    }
+    return out;
   }
 
   Widget _approvalCard(BuildContext context, Map<String, dynamic> a) {
     final id = '${a['requestId']}';
     void answer(String decision) =>
         _command({'kind': 'approve', 'requestId': id, 'decision': decision, 'message': null, 'answers': null});
+    final t = Theme.of(context);
+    final detail = a['description'] as String? ?? _summarize(a['input']);
     return Card(
       // Each title, text and control is its own accessibility node (Card merges them by default).
       semanticContainer: false,
-      
-      color: Theme.of(context).colorScheme.tertiaryContainer,
+      color: t.colorScheme.tertiaryContainer,
+      margin: const EdgeInsets.only(bottom: 8),
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('The agent asks to use ${a['tool']}', style: Theme.of(context).textTheme.titleSmall),
-          if (a['description'] is String) Text(a['description'] as String),
+          Text('The agent asks to use ${a['tool']}', style: t.textTheme.titleSmall),
+          if (detail.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: ReadableText(detail, style: t.textTheme.bodySmall?.copyWith(fontFamily: 'monospace')),
+            ),
           const SizedBox(height: 8),
-          Wrap(spacing: 8, children: [
+          Wrap(spacing: 8, runSpacing: 8, children: [
             FilledButton(onPressed: () => answer('allow'), child: const Text('Allow')),
             OutlinedButton(onPressed: () => answer('allowSession'), child: const Text('Allow for this session')),
             TextButton(onPressed: () => answer('deny'), child: const Text('Deny')),
@@ -343,11 +546,6 @@ class _SessionPageState extends State<SessionPage> {
         ]),
       ),
     );
-  }
-
-  void _send() {
-    final text = composer.text.trim();
-    if (text.isNotEmpty) _command({'kind': 'send', 'text': text});
   }
 
   Widget _controls(BuildContext context) {
@@ -361,7 +559,7 @@ class _SessionPageState extends State<SessionPage> {
       );
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         Expanded(
           // Enter sends; Shift+Enter starts a new line. Keys that finish an IME composition pass through.
           child: Focus(
@@ -375,7 +573,7 @@ class _SessionPageState extends State<SessionPage> {
             child: TextField(
               controller: composer,
               minLines: 1,
-              maxLines: 6,
+              maxLines: 8,
               decoration: const InputDecoration(hintText: 'Message the agent', border: OutlineInputBorder()),
             ),
           ),
@@ -392,9 +590,71 @@ class _SessionPageState extends State<SessionPage> {
   }
 }
 
+String _summarize(Object? input) {
+  if (input is Map) {
+    for (final k in ['command', 'file_path', 'pattern', 'url', 'description']) {
+      if (input[k] is String) return input[k] as String;
+    }
+    if (input.isEmpty) return '';
+  }
+  if (input == null) return '';
+  final s = const JsonEncoder.withIndent('  ').convert(input);
+  return s.length > 600 ? '${s.substring(0, 600)}…' : s;
+}
+
+/// A tool call and its result, in one line until opened.
+class _ToolRow extends StatelessWidget {
+  const _ToolRow({required this.tool, required this.result});
+  final Map<String, dynamic> tool;
+  final Map<String, dynamic>? result;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final r = result;
+    final failed = r?['isError'] == true;
+    final summary = _summarize(tool['input']).split('\n').first;
+    final input = tool['input'] == null ? '' : const JsonEncoder.withIndent('  ').convert(tool['input']);
+    final output = r?['output'] as String? ?? '';
+    final mono = t.textTheme.bodySmall?.copyWith(fontFamily: 'monospace');
+    return Theme(
+      data: t.copyWith(dividerColor: Colors.transparent),
+      child: ExpansionTile(
+        dense: true,
+        tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+        childrenPadding: const EdgeInsets.fromLTRB(32, 0, 8, 8),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        leading: Icon(
+          r == null ? Icons.more_horiz : (failed ? Icons.error_outline : Icons.check),
+          size: 18,
+          color: failed ? t.colorScheme.error : t.colorScheme.outline,
+          semanticLabel: r == null ? 'running' : (failed ? 'failed' : 'done'),
+        ),
+        title: Text.rich(
+          TextSpan(children: [
+            TextSpan(text: '${tool['name']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (summary.isNotEmpty) TextSpan(text: '  $summary', style: mono?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+          ]),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: t.textTheme.bodyMedium,
+        ),
+        children: [
+          if (input.isNotEmpty) ReadableText(input.length > 4000 ? '${input.substring(0, 4000)}…' : input, style: mono),
+          if (output.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            ReadableText(output.length > 4000 ? '${output.substring(0, 4000)}…' : output,
+                style: mono?.copyWith(color: failed ? t.colorScheme.error : null)),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// One event, drawn by kind. Kinds this view does not know show as a small label.
-class _EventRow extends StatelessWidget {
-  const _EventRow({required this.seq, required this.event, required this.error});
+class _EventView extends StatelessWidget {
+  const _EventView({required this.seq, required this.event, required this.error});
   final int seq;
   final Map<String, dynamic>? event;
   final String? error;
@@ -412,25 +672,30 @@ class _EventRow extends StatelessWidget {
       case 'text':
         return _bubble(context, e['text'] as String? ?? '', c.surfaceContainerHighest, Alignment.centerLeft, markdown: true);
       case 'thinking':
-        return ExpansionTile(
-          title: Text('Thinking', style: t.textTheme.bodySmall),
-          children: [Text(e['text'] as String? ?? '')],
+        return Theme(
+          data: t.copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            dense: true,
+            tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+            title: Text('Thinking', style: t.textTheme.bodySmall),
+            children: [ReadableText(e['text'] as String? ?? '', style: t.textTheme.bodySmall)],
+          ),
         );
-      case 'tool':
-        return _block(context, '⚙ ${e['name']}', _summarize(e['input']));
-      case 'toolResult':
+      case 'toolResult': // a result whose call is not in view
         final out = e['output'] as String? ?? '';
-        return _block(context, e['isError'] == true ? '✗ result' : '✓ result', out, error: e['isError'] == true);
+        return _note(context, '${e['isError'] == true ? '✗' : '✓'} ${out.split('\n').first}', c.outline);
       case 'approval':
-        return _block(context, '? approval: ${e['tool']}', e['description'] as String? ?? _summarize(e['input']));
+        return _note(context, 'Asked to use ${e['tool']}', c.outline);
       case 'approvalResolved':
-        return _note(context, 'approval ${e['decision']}', c.outline);
+        return _note(context, 'Approval: ${e['decision']}', c.outline);
       case 'session':
         final bits = [e['model'], e['via'], if (e['resumed'] == true) 'resumed'].whereType<String>().join(' · ');
         return _note(context, 'session started${bits.isEmpty ? '' : ' · $bits'}', c.outline);
       case 'turnEnd':
+        final status = e['status'];
         final cost = e['costUsd'];
-        return _note(context, 'turn ${e['status']}${cost is num && cost > 0 ? ' · \$${cost.toStringAsFixed(4)}' : ''}', c.outline);
+        if (status == 'completed' && !(cost is num && cost > 0)) return const SizedBox.shrink();
+        return _note(context, 'turn $status${cost is num && cost > 0 ? ' · \$${cost.toStringAsFixed(4)}' : ''}', c.outline);
       case 'notice':
         return _note(context, e['text'] as String? ?? 'notice', c.outline);
       case 'error':
@@ -438,17 +703,11 @@ class _EventRow extends StatelessWidget {
         return _note(context, '${e['text'] ?? 'error'}${detail is String && detail.isNotEmpty ? ': $detail' : ''}', c.error);
       case 'turnStart':
       case 'usage':
+      case 'read':
         return const SizedBox.shrink();
       default:
         return _note(context, kind, c.outline);
     }
-  }
-
-  static String _summarize(Object? input) {
-    if (input is Map && input['command'] is String) return input['command'] as String;
-    if (input is Map && input['file_path'] is String) return input['file_path'] as String;
-    final s = const JsonEncoder.withIndent('  ').convert(input);
-    return s.length > 600 ? '${s.substring(0, 600)}…' : s;
   }
 
   Widget _bubble(BuildContext context, String text, Color color, Alignment align, {bool markdown = false}) => Align(
@@ -456,34 +715,14 @@ class _EventRow extends StatelessWidget {
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 4),
           padding: const EdgeInsets.all(12),
-          constraints: const BoxConstraints(maxWidth: 600),
+          constraints: const BoxConstraints(maxWidth: 640),
           decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(12)),
           child: markdown ? MarkdownText(text) : ReadableText(text),
         ),
       );
 
-  Widget _block(BuildContext context, String head, String body, {bool error = false}) {
-    final t = Theme.of(context);
-    final short = body.length > 1200 ? '${body.substring(0, 1200)}…' : body;
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        border: Border.all(color: error ? t.colorScheme.error : t.colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(head, style: t.textTheme.labelMedium),
-        if (short.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          ReadableText(short, style: t.textTheme.bodySmall?.copyWith(fontFamily: 'monospace')),
-        ],
-      ]),
-    );
-  }
-
   Widget _note(BuildContext context, String text, Color color) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
         child: Text(text, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: color)),
       );
 }

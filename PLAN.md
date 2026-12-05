@@ -80,8 +80,12 @@ Roadmap for nectere. Checked = done and verified.
 ## Milestone 6 — driving sessions
 - [x] Web app: send a message, answer approvals, Stop (commands sealed in the browser with
       `sealCommand`); checked end to end with `examples/fake_runner.rs`
-- [ ] Waiting messages (v2) for a computer that is asleep; live updates over SSE instead of polling
-- [ ] Try with a real `nexus claude` session on a laptop
+- [x] Live updates over SSE for the open session (the thread stream, read with fetch for its auth header)
+- [x] Sessions-first web app: list beside the open session on wide screens, "Needs you" for sessions
+      waiting on an approval, titles from the sealed envelope, tool calls collapsed to one line;
+      devices, passkeys and people in Settings
+- [ ] Waiting messages (v2) for a computer that is asleep
+- [x] Try with a real `nexus claude` session on a laptop (driven from the hosted web app)
 - [ ] Several sessions at once
 
 ## Milestone 7 — easy to try, then hosted
@@ -100,7 +104,8 @@ Roadmap for nectere. Checked = done and verified.
       after fixing volume ownership (Fly.io)
 - [x] Fly.io: `deploy/fly/fly.toml`, CI deploy after each image, live smoke test after deploys and
       daily (`tools/smoke.sh`) — dormant until secrets
-- [ ] Create the Firebase project and the Fly app (under the owner's personal accounts); add their secrets (needs the owner's accounts)
+- [x] Create the Firebase project (`nectere-web`) and its deploy secrets; the hosted server runs on a
+      Google Compute Engine VM behind Caddy instead of Fly.io
 - [x] Playwright tests of the web app: the full flow against a local server in CI (sign in,
       pair, invite, approve, read, answer, message, Stop); the hosted app against the live server
       after deploys and daily
