@@ -91,7 +91,7 @@ Roadmap for nectere. Checked = done and verified.
       accounts (removal deletes the account's file)
 - [x] Passkeys: register (API), sign in on `/device`; ES256 and EdDSA, verified with ring (no
       OpenSSL); tested with a software authenticator
-- [ ] Web app: invite and manage people
+- [x] Web app: add and remove passkeys; the owner invites and removes people
 - [ ] Hosted playground (needs real accounts and rate limits first)
 
 ## Later

@@ -107,4 +107,35 @@ class Api {
   /// This device's locked copy of a thread's content key at [version].
   Future<Map<String, dynamic>> threadKey(String thread, String device, int version) =>
       _send('GET', '/v1/threads/$thread/keys?device=$device&version=$version');
+
+  Future<Map<String, dynamic>> _call(String method, String path, [Object? body]) async {
+    final uri = base.resolve(path);
+    final res = switch (method) {
+      'DELETE' => await http.delete(uri, headers: _headers),
+      'PUT' => await http.put(uri, headers: _headers, body: jsonEncode(body ?? {})),
+      _ => throw ArgumentError(method),
+    };
+    if (res.statusCode >= 400) {
+      final decoded = res.body.isEmpty ? null : jsonDecode(res.body);
+      final e = decoded is Map ? decoded['error'] : null;
+      if (e is Map) throw ApiError(res.statusCode, e['code'] as String?, '${e['message']}');
+      throw ApiError(res.statusCode, null, 'HTTP ${res.statusCode}');
+    }
+    return res.body.isEmpty ? {} : jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
+  // nectere's own endpoints: passkeys and people.
+  Future<List<Map<String, dynamic>>> passkeys() async =>
+      ((await _send('GET', '/nectere/v1/passkeys'))['passkeys'] as List).cast<Map<String, dynamic>>();
+  Future<Map<String, dynamic>> passkeyBegin() => _send('POST', '/nectere/v1/passkeys/register/begin');
+  Future<Map<String, dynamic>> passkeyFinish(String challengeId, String name, Map<String, dynamic> credential) =>
+      _send('POST', '/nectere/v1/passkeys/register/finish', {'challengeId': challengeId, 'name': name, 'credential': credential});
+  Future<void> removePasskey(String id) => _call('DELETE', '/nectere/v1/passkeys/$id');
+
+  /// Everyone on the server; throws ApiError 403 unless the caller is the owner.
+  Future<List<Map<String, dynamic>>> accounts() async =>
+      ((await _send('GET', '/nectere/v1/accounts'))['accounts'] as List).cast<Map<String, dynamic>>();
+  Future<Map<String, dynamic>> createInvite() => _send('POST', '/nectere/v1/invites');
+  Future<void> removeAccount(String id) => _call('DELETE', '/nectere/v1/accounts/$id');
+  Future<void> setPassword(String password) => _call('PUT', '/nectere/v1/password', {'password': password});
 }

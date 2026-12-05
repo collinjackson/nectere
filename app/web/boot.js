@@ -3,10 +3,12 @@
 // inline scripts.
 import init, * as nc from './crypto/nectere_crypto_wasm.js';
 import * as keystore from './keystore.js';
+import * as passkey from './passkey.js';
 
 await init();
 window.nectereCrypto = nc;
 window.nectereKeystore = keystore;
+window.nectereWebAuthn = passkey;
 const s = document.createElement('script');
 s.src = 'flutter_bootstrap.js';
 s.async = true;

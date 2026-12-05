@@ -8,6 +8,7 @@ import 'package:web/web.dart' as web;
 
 import 'api.dart';
 import 'crypto.dart' as crypto;
+import 'account.dart';
 import 'sessions.dart';
 
 Future<void> main() async {
@@ -296,6 +297,8 @@ class _HomeState extends State<Home> {
               if (_mine?.state == 'trusted')
                 SessionsCard(api: api, me: Me(Saved.device!.id, Saved.device!.secret), devices: devices),
               _devicesCard(context),
+              AccountCard(api: api),
+              PeopleCard(api: api),
             ],
           ]),
         ),

@@ -167,11 +167,8 @@ Each person on a server has their own account: their own devices, sessions, sett
 kept in their own file (`accounts/<id>.db` next to the server's database). One account cannot see or
 touch another's.
 
-The owner adds people with invite links. Signed in as the owner, create one:
-
-```sh
-curl -X POST -H "Authorization: Bearer $OWNER_SIGN_IN_TOKEN" http://127.0.0.1:8799/nectere/v1/invites
-```
+The owner adds people with invite links: in the web app, **People on this server → Create invite
+link** (or `POST /nectere/v1/invites`).
 
 The link works once, for 7 days. The person opens it, chooses a login and a password (10 characters
 or more), and then signs in on `/device` with them. Five wrong passwords in a row lock a login for 15
@@ -179,8 +176,7 @@ minutes. The owner lists accounts with `GET /nectere/v1/accounts` and removes on
 stored) with `DELETE /nectere/v1/accounts/<id>`; anyone sets their own password with
 `PUT /nectere/v1/password`. Passwords are stored as argon2id hashes.
 
-**Passkeys.** A signed-in account can add passkeys (`/nectere/v1/passkeys/register/begin` and
-`…/finish`; the web app will offer a button), and `/device` then has a **Sign in with a passkey**
+**Passkeys.** In the web app, **Your account → Add a passkey**; `/device` then has a **Sign in with a passkey**
 button: no password, nothing to phish. Passkeys need the server opened by a *name* over a secure
 origin: `http://localhost:<port>` (the default `PUBLIC_URL`) or `https://` with a domain, never an IP
 address. The server checks the challenge, origin, site, user verification, signature and counter; it
@@ -292,7 +288,6 @@ CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are
 ## Current limitations
 
 - **No TLS.** See [Reaching the server from other machines](#reaching-the-server-from-other-machines).
-- **Inviting people and adding passkeys are API calls for now**, not yet buttons in the web app.
 - **Only `nectere` devices (the web app or the CLI) can approve.** See [Devices](#devices).
 - **The web app's device key is encrypted at rest, not hardware-bound.** A copied browser profile
   or backup gets only ciphertext, but a script running on the app's own page could still use the
