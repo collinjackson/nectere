@@ -16,5 +16,6 @@ rm -rf app/web/crypto
 wasm-bindgen --target web --no-typescript --out-dir app/web/crypto \
   target/wasm32-unknown-unknown/release/nectere_crypto_wasm.wasm
 
-(cd app && flutter build web --release --no-web-resources-cdn)
+# Extra arguments go to `flutter build web`, e.g. --dart-define=NECTERE_HOSTED=true for the hosted build.
+(cd app && flutter build web --release --no-web-resources-cdn "$@")
 echo "built app/build/web — run nectere-server from the repo root and open it in a browser"

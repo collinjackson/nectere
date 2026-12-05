@@ -11,10 +11,24 @@ import 'crypto.dart' as crypto;
 import 'account.dart';
 import 'sessions.dart';
 
+/// The hosted build (`--dart-define=NECTERE_HOSTED=true`, e.g. on Vercel) talks to a server the
+/// person chooses; the build a server serves talks to that server.
+const hosted = bool.fromEnvironment('NECTERE_HOSTED');
+
+/// The commit this build was made from (`--dart-define=NECTERE_COMMIT=...`), shown in the app.
+const commit = String.fromEnvironment('NECTERE_COMMIT', defaultValue: 'dev');
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  Saved.server = hosted ? web.window.localStorage.getItem('nectere.server') : null;
   await Saved.load();
   runApp(const NectereApp());
+}
+
+/// The server this app talks to: the chosen one (hosted build) or the one that served it.
+Uri serverBase() {
+  final chosen = Saved.server;
+  return chosen != null ? Uri.parse(chosen) : Uri.base.removeFragment().replace(path: '/', query: '');
 }
 
 @JS('nectereKeystore.seal')
@@ -32,7 +46,7 @@ class NectereApp extends StatelessWidget {
       title: 'nectere',
       theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
       darkTheme: ThemeData(colorSchemeSeed: Colors.teal, brightness: Brightness.dark, useMaterial3: true),
-      home: const Home(),
+      home: hosted && Saved.server == null ? const ServerPicker() : const Home(),
     );
   }
 }
@@ -41,8 +55,11 @@ class NectereApp extends StatelessWidget {
 /// The device secret is kept encrypted (web/keystore.js: AES-GCM with a non-extractable key in
 /// IndexedDB); this class holds the decrypted copy in memory only.
 class Saved {
-  static const _tokenKey = 'nectere.token';
-  static const _sealedKey = 'nectere.device.sealed';
+  /// The chosen server (hosted build only). Each server's sign-in and device key are kept apart.
+  static String? server;
+  static String get _suffix => server == null ? '' : '@$server';
+  static String get _tokenKey => 'nectere.token$_suffix';
+  static String get _sealedKey => 'nectere.device.sealed$_suffix';
   static const _legacyKey = 'nectere.device'; // plaintext, before v0.5
 
   static String? get token => web.window.localStorage.getItem(_tokenKey);
@@ -91,6 +108,76 @@ class Saved {
   }
 }
 
+/// The hosted build's first screen: which nectere server to use.
+class ServerPicker extends StatefulWidget {
+  const ServerPicker({super.key});
+
+  @override
+  State<ServerPicker> createState() => _ServerPickerState();
+}
+
+class _ServerPickerState extends State<ServerPicker> {
+  final address = TextEditingController(text: 'http://localhost:8799');
+  String? note;
+  bool busy = false;
+
+  Future<void> _connect() async {
+    var text = address.text.trim();
+    if (!text.contains('://')) text = 'https://$text';
+    final uri = Uri.tryParse(text);
+    if (uri == null || !(uri.scheme == 'https' || uri.scheme == 'http') || uri.host.isEmpty) {
+      setState(() => note = "Enter the server's address, like https://nectere.example.com");
+      return;
+    }
+    final origin = uri.origin;
+    setState(() {
+      busy = true;
+      note = null;
+    });
+    try {
+      final r = await web.window.fetch('$origin/readyz'.toJS).toDart;
+      if (!r.ok) throw 'it answered HTTP ${r.status}';
+      web.window.localStorage.setItem('nectere.server', origin);
+      web.window.location.reload();
+    } catch (e) {
+      setState(() => note = 'Could not reach $origin. Check the address, and that the server lists this app '
+          '(${Uri.base.origin}) in NECTERE_WEB_ORIGINS.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Scaffold(
+      appBar: AppBar(title: const Text('nectere')),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: ListView(padding: const EdgeInsets.all(16), shrinkWrap: true, children: [
+            Text('Which server?', style: t.headlineSmall),
+            const SizedBox(height: 8),
+            const Text('This app works with any nectere server. Your sign-in and device keys stay in this browser, '
+                'kept separately for each server.'),
+            const SizedBox(height: 16),
+            TextField(
+              controller: address,
+              decoration: const InputDecoration(labelText: 'Server address', border: OutlineInputBorder()),
+              onSubmitted: (_) => _connect(),
+            ),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: busy ? null : _connect, child: const Text('Connect')),
+            if (note != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(note!)),
+            const SizedBox(height: 24),
+            Text('Build $commit', style: t.bodySmall),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
 class Home extends StatefulWidget {
   const Home({super.key});
 
@@ -99,7 +186,7 @@ class Home extends StatefulWidget {
 }
 
 class _HomeState extends State<Home> {
-  final api = Api(Uri.base.removeFragment().replace(path: '/', query: ''), token: Saved.token);
+  final api = Api(serverBase(), token: Saved.token);
   DeviceLogin? login;
   String? who;
   List<Device> devices = [];
@@ -283,7 +370,19 @@ class _HomeState extends State<Home> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640),
           child: ListView(padding: const EdgeInsets.all(16), children: [
-            Text('Server: ${api.base.origin}', style: Theme.of(context).textTheme.bodySmall),
+            Row(children: [
+              Expanded(
+                child: Text('Server: ${api.base.origin} · build $commit', style: Theme.of(context).textTheme.bodySmall),
+              ),
+              if (hosted)
+                TextButton(
+                  onPressed: () {
+                    web.window.localStorage.removeItem('nectere.server');
+                    web.window.location.reload();
+                  },
+                  child: const Text('Change server'),
+                ),
+            ]),
             const SizedBox(height: 12),
             if (error != null)
               Card(

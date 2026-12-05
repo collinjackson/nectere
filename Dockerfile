@@ -64,18 +64,20 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --locked --release -p nectere-server --target "$(cat /target)" \
     && cp "target/$(cat /target)/release/nectere-server" /nectere-server
 
-# 3. The runtime: the server, the web app, and nothing else. No shell tools are needed.
+# 3. The runtime: the server, the web app, and a two-line entrypoint.
 FROM debian:bookworm-slim
-RUN useradd --system --uid 10001 --home-dir /data nectere \
-    && mkdir /data && chown nectere /data
+RUN useradd --system --uid 10001 --user-group --home-dir /data nectere \
+    && mkdir /data && chown nectere:nectere /data
 COPY --from=server /nectere-server /app/nectere-server
 COPY --from=web /src/app/build/web /app/web
 COPY LICENSE /app/LICENSE
-USER nectere
+COPY deploy/entrypoint.sh /app/entrypoint.sh
+# The entrypoint starts as root only to give /data to `nectere` (hosts like Fly.io mount volumes
+# owned by root), then drops root before the server runs.
 ENV BIND=0.0.0.0 \
     PORT=8799 \
     NECTERE_DATA=/data/server.db \
     NECTERE_WEB_DIR=/app/web
 VOLUME /data
 EXPOSE 8799
-ENTRYPOINT ["/app/nectere-server"]
+ENTRYPOINT ["/app/entrypoint.sh"]

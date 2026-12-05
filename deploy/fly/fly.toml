@@ -1,0 +1,44 @@
+# A hosted nectere server on Fly.io: the published Docker image, one machine (each account is a
+# SQLite file on the volume), stopped when idle and started on the first request.
+#
+# Set up once (see deploy/README.md): fly apps create, fly volumes create, fly secrets set.
+app = "nectere-playground"
+primary_region = "sjc"
+
+[build]
+  image = "ghcr.io/collinjackson/nectere:edge"
+
+[env]
+  BIND = "0.0.0.0"
+  PORT = "8799"
+  NECTERE_DATA = "/data/server.db"
+  PUBLIC_URL = "https://nectere-playground.fly.dev"
+  # The hosted web app (Vercel) may call this server's API.
+  NECTERE_WEB_ORIGINS = "https://nectere.vercel.app"
+
+[[mounts]]
+  source = "nectere_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8799
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  # One machine only: the accounts' SQLite files live on its volume.
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 200
+    hard_limit = 250
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    path = "/readyz"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

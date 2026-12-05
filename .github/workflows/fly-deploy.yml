@@ -1,0 +1,51 @@
+name: fly-deploy
+
+# Deploys the published image (ghcr.io/collinjackson/nectere:edge) to the hosted server on Fly.io
+# after the docker workflow pushes it, then smoke-tests the live server (tools/smoke.sh). The smoke
+# test also runs daily, to catch a deployment that stopped working on its own. Dormant until the
+# FLY_API_TOKEN repository secret exists; FLY_SMOKE_TOKEN (an API key of a test account on that
+# server) adds the signed-in checks.
+
+on:
+  workflow_run:
+    workflows: [docker]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fly-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - name: Configured?
+        id: configured
+        run: |
+          if [ -n "$FLY_API_TOKEN" ]; then echo "yes=true" >> "$GITHUB_OUTPUT"
+          else echo "FLY_API_TOKEN is not set; nothing to deploy." >> "$GITHUB_STEP_SUMMARY"; fi
+      - if: steps.configured.outputs.yes
+        uses: actions/checkout@v4
+      - if: steps.configured.outputs.yes
+        uses: superfly/flyctl-actions/setup-flyctl@v1
+        with:
+          version: 0.5.13
+      - name: Deploy
+        if: steps.configured.outputs.yes && github.event_name != 'schedule'
+        run: flyctl deploy --config deploy/fly/fly.toml --image ghcr.io/collinjackson/nectere:edge --ha=false --yes
+      - name: Smoke-test the live server
+        if: steps.configured.outputs.yes
+        env:
+          SMOKE_TOKEN: ${{ secrets.FLY_SMOKE_TOKEN }}
+        run: tools/smoke.sh https://nectere-playground.fly.dev https://nectere.vercel.app

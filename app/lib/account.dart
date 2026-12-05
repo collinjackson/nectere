@@ -72,7 +72,9 @@ class _AccountCardState extends State<AccountCard> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final supported = _passkeysSupported().toDart;
+    // A passkey belongs to the server's site: a browser makes one only on that site's own pages.
+    final sameSite = widget.api.base.origin == Uri.base.origin;
+    final supported = _passkeysSupported().toDart && sameSite;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -100,7 +102,12 @@ class _AccountCardState extends State<AccountCard> {
               label: const Text('Add a passkey'),
             )
           else
-            Text('This browser cannot make passkeys.', style: t.bodySmall),
+            Text(
+              sameSite
+                  ? 'This browser cannot make passkeys.'
+                  : "Add passkeys from the web app on your server's own address (${widget.api.base.origin}).",
+              style: t.bodySmall,
+            ),
           if (note != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(note!)),
         ]),
       ),

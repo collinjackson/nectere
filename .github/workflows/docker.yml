@@ -57,7 +57,8 @@ jobs:
           curl -fs -o /dev/null http://127.0.0.1:8799/
           curl -fs -o /dev/null http://127.0.0.1:8799/crypto/nectere_crypto_wasm_bg.wasm
           docker logs nectere-smoke 2>&1 | grep -q "owner token for approving sign-ins"
-          test "$(docker inspect -f '{{.Config.User}}' nectere-smoke)" = nectere
+          # The server process runs as the unprivileged nectere user (uid 10001), never root.
+          docker exec nectere-smoke sh -c 'grep "^Uid:" /proc/1/status' | grep -qE "^Uid:\s+10001\s"
 
       - name: Build both platforms and push
         uses: docker/build-push-action@v6

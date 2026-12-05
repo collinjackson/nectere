@@ -47,6 +47,9 @@ struct App {
     open_signup: bool,
     /// The accounts and their stores.
     world: Arc<World>,
+    /// `NECTERE_WEB_ORIGINS`: origins of web apps hosted elsewhere (e.g. `https://nectere.vercel.app`)
+    /// that may call the API from a browser (CORS). Empty: only the web app this server serves.
+    web_origins: Arc<Vec<String>>,
 }
 
 /// One account's state. Handlers get it from `account(&app, &headers)`, which picks it by the
@@ -239,7 +242,18 @@ async fn main() {
         owner_token: Arc::new(owner_token),
         open_signup,
         world: Arc::new(world),
+        web_origins: Arc::new(
+            std::env::var("NECTERE_WEB_ORIGINS")
+                .unwrap_or_default()
+                .split(',')
+                .map(|o| o.trim().trim_end_matches('/').to_string())
+                .filter(|o| !o.is_empty())
+                .collect(),
+        ),
     };
+    if !app.web_origins.is_empty() {
+        println!("web apps allowed to call the API: {}", app.web_origins.join(", "));
+    }
     let router = Router::new()
         .route("/v1/auth/device", post(start_device))
         .route("/v1/auth/token", post(poll_token))
@@ -279,6 +293,7 @@ async fn main() {
     };
     let router = router
         .layer(axum::middleware::from_fn(web_headers))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), cors))
         .layer(axum::middleware::from_fn(log_request))
         .with_state(app);
     println!("nectere-server listening on {addr}, public {base}");
@@ -662,6 +677,43 @@ async fn web_headers(req: Request, next: Next) -> Response {
         h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
         h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
         h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    }
+    resp
+}
+
+/// CORS for web apps hosted on another origin (`NECTERE_WEB_ORIGINS`), on API paths only: never the
+/// `/device` or `/invite` pages. Requests carry bearer tokens, not cookies, so no credentials mode.
+/// Answers Chrome's Private Network Access preflight, so a hosted app can reach a server on the
+/// person's own machine or network.
+async fn cors(State(app): State<App>, req: Request, next: Next) -> Response {
+    use axum::http::{header, HeaderValue, Method};
+    let path = req.uri().path();
+    let api = path.starts_with("/v1/") || path.starts_with("/nectere/v1/") || path == "/readyz";
+    let origin = req.headers().get(header::ORIGIN).and_then(|o| o.to_str().ok()).map(str::to_string);
+    let allowed = api && origin.as_ref().is_some_and(|o| app.web_origins.iter().any(|w| w == o));
+    if !allowed {
+        return next.run(req).await;
+    }
+    let private_network = req.headers().contains_key("access-control-request-private-network");
+    let mut resp = if req.method() == Method::OPTIONS {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(req).await
+    };
+    let h = resp.headers_mut();
+    if let Some(o) = origin.and_then(|o| HeaderValue::from_str(&o).ok()) {
+        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
+    }
+    h.insert(header::VARY, HeaderValue::from_static("Origin"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE"));
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("authorization, content-type, if-match, if-none-match, idempotency-key, x-nexus-agent-launchers"),
+    );
+    h.insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, HeaderValue::from_static("etag, x-nexus-export-id"));
+    h.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("600"));
+    if private_network {
+        h.insert("access-control-allow-private-network", HeaderValue::from_static("true"));
     }
     resp
 }
