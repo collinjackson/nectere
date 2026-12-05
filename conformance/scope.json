@@ -1,0 +1,11 @@
+{
+  "about": "The contract areas (OpenAPI tags) nectere aims to implement fully: sign-in, devices, session sync, agent sessions and remote control. Everything else in the contract is Nexus's hosted product (pages, Slack, billing, cloud machines, ...) and out of scope.",
+  "core": [
+    "Nexus Gateway › Auth",
+    "Nexus Gateway › Devices",
+    "Nexus Gateway › Session store",
+    "Nexus Gateway › Synced sessions",
+    "Nexus Gateway › Agents",
+    "Nexus Gateway › Computers"
+  ]
+}

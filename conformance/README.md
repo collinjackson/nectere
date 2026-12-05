@@ -11,8 +11,12 @@ under the MIT license in `LICENSE-NEXUS-MIT`.
 
 `server/tests/schema.rs` runs a scripted session against nectere-server and checks every response
 against this contract: the status code must be one the contract lists, and the body must match its
-schema. It also probes every operation in the contract and reports how many nectere implements.
-The probe is a scoreboard, not a pass/fail check.
+schema. It also probes every operation in the contract and reports how many nectere implements, overall
+and by area, in [COVERAGE.md](COVERAGE.md). The README badge counts the **core** areas listed in
+`scope.json`: sign-in, devices, session sync, agent sessions and remote control. The rest of the
+contract is Nexus's hosted product (pages, Slack, billing, cloud machines and so on), which nectere
+does not aim to implement. The test rewrites `coverage.json` and `COVERAGE.md`; CI fails if the
+committed copies are stale.
 
 ```sh
 cargo test -p nectere-server --test schema -- --nocapture

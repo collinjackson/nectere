@@ -149,8 +149,13 @@ fn with_session(app: &App, id: &str, f: impl FnOnce(&mut Value)) -> Response {
     }
 }
 
-/// `GET /v1/agents/sessions/{id}`.
+/// `GET /v1/agents/sessions/{id}`. Other names under `/sessions/` (the contract's `export.csv`,
+/// `export.jsonl`) are not implemented and answer as the router's fallback does.
 pub async fn get_session(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if id.contains('.') {
+        let path = format!("/v1/agents/sessions/{id}");
+        return api_error(StatusCode::NOT_FOUND, "not_found", &format!("not implemented: {path}"));
+    }
     if !authed(&app, &headers) {
         return unauthenticated();
     }

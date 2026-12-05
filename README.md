@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/collinjackson/nectere/actions/workflows/ci.yml/badge.svg)](https://github.com/collinjackson/nectere/actions/workflows/ci.yml)
 [![interop](https://github.com/collinjackson/nectere/actions/workflows/interop.yml/badge.svg)](https://github.com/collinjackson/nectere/actions/workflows/interop.yml)
-[![conformance](https://github.com/collinjackson/nectere/actions/workflows/conformance.yml/badge.svg)](conformance/README.md)
+[![core protocol](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fcollinjackson%2Fnectere%2Fmain%2Fconformance%2Fcoverage.json)](conformance/COVERAGE.md)
 [![license: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
 nectere is an open gateway server for the Nexus coding-agent protocol that you host yourself. The

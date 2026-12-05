@@ -21,6 +21,12 @@ jobs:
       # crypto/src/e2e.rs is vendored verbatim (MIT) and not reformatted by us, so no fmt check.
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: The coverage badge and table are up to date
+        run: |
+          git diff --exit-code conformance/coverage.json conformance/COVERAGE.md || {
+            echo "::error::Run 'cargo test -p nectere-server --test schema' and commit conformance/coverage.json and COVERAGE.md"
+            exit 1
+          }
 
   # The web app: crypto-wasm → WebAssembly, then Flutter web. nectere-server serves the result.
   web:
