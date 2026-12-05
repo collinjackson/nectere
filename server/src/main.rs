@@ -193,8 +193,15 @@ async fn main() {
         Ok("1" | "true" | "yes")
     );
     let open_signup = matches!(std::env::var("NECTERE_OPEN_SIGNUP").as_deref(), Ok("1" | "true" | "yes"));
-    // Durable state: NECTERE_DATA, else the OS data folder. `:memory:` keeps nothing.
-    let data = std::env::var("NECTERE_DATA").unwrap_or_else(|_| {
+    // Durable state: NECTERE_DATA, else the OS data folder. `:memory:` keeps nothing. Nexus's own
+    // acceptance tests start each Gateway with a unique `NEXUS_DB_SCHEMA` (kept across a restart):
+    // without NECTERE_DATA, that names a data file of its own in the temp folder.
+    let data = std::env::var("NECTERE_DATA").ok().or_else(|| {
+        let schema = std::env::var("NEXUS_DB_SCHEMA").ok()?;
+        let safe: String = schema.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+        Some(std::env::temp_dir().join(format!("nectere-{safe}")).join("server.db").display().to_string())
+    });
+    let data = data.unwrap_or_else(|| {
         dirs::data_dir()
             .map(|d| d.join("nectere").join("server.db").display().to_string())
             .unwrap_or_else(|| "nectere-server.db".into())

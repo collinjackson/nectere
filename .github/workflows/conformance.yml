@@ -60,9 +60,9 @@ jobs:
           git diff --exit-code --quiet "$f" && { echo "::error::the patch did not apply; the test changed upstream"; exit 1; }
           git diff "$f"
 
-      - name: Build the nexus CLI's acceptance test (its own toolchain, from rust-toolchain.toml)
+      - name: Build the acceptance tests (their own toolchain, from rust-toolchain.toml)
         working-directory: nexus-src
-        run: cargo test --locked -p nexus-cli --test it --no-run
+        run: cargo test --locked -p nexus-cli --test it --no-run && cargo test --locked -p nexus-workbench --no-run
 
       - name: Run it against nectere-server
         id: run
@@ -80,17 +80,36 @@ jobs:
           set -o pipefail
           cargo test --locked -p nexus-cli --test it session_sync_e2e:: -- --ignored --nocapture 2>&1 | tee ../e2e.log
 
+      # The workbench's own acceptance suite (crates/nexus-workbench/src/session_sync/gateway_e2e*):
+      # sync across an outage and a Gateway restart, recovery, key rotation, idle keys, org keys,
+      # computers and phone control (prompts, approval answers, stop) delivered to the runner.
+      # Skipped: gateway_e2e::team — it needs /v1/ui/session and multi-person organizations (teams),
+      # which nectere does not have; each account is its own organization.
+      # NEXUS_DB_SCHEMA (unique per Gateway the suite starts) gives each server its own data file.
+      - name: Run the workbench's Gateway acceptance suite against nectere-server
+        working-directory: nexus-src
+        env:
+          NEXUS_SYNC_E2E_GATEWAY: ${{ github.workspace }}/target/debug/nectere-server
+          TEST_DATABASE_URL: postgres://unused@127.0.0.1/unused
+          NECTERE_WEB_DIR: /nonexistent
+          NECTERE_OPEN_SIGNUP: "1"
+        run: |
+          set -o pipefail
+          cargo test --locked -p nexus-workbench gateway_e2e -- --skip gateway_e2e::team:: 2>&1 | tee ../workbench-e2e.log
+
       - name: Summary
         if: always()
         run: |
           {
-            echo "## Session-sync acceptance test (nexus CLI @ ${NEXUS_COMMIT:0:7})"
+            echo "## Nexus acceptance tests against nectere (nexus @ ${NEXUS_COMMIT:0:7})"
+            echo
+            grep -h "^test result" e2e.log workbench-e2e.log 2>/dev/null | grep -v " 0 passed" || true
             echo
             if [ "${{ steps.run.outcome }}" = success ]; then echo "**PASSED**"; else echo "**Not passing yet.**"; fi
             echo
             echo "Endpoints the test called that nectere does not implement (optional for it to pass):"
             echo '```'
-            grep -oE '^<-- 404 Not Found [A-Z]+ [^ ?]+' e2e.log | sed 's/^<-- 404 Not Found //' | sort | uniq -c || true
+            cat e2e.log workbench-e2e.log 2>/dev/null | grep -oE '^<-- 404 Not Found [A-Z]+ [^ ?]+' | sed 's/^<-- 404 Not Found //' | sort | uniq -c || true
             echo '```'
             echo "<details><summary>Where it stopped</summary>"
             echo

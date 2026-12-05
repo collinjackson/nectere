@@ -43,3 +43,14 @@ ignore `auth` calls. Without it the test passed 4 of 10 local runs; with it, 12 
 To run it locally on macOS, set `TMPDIR` to a path without symlinks (for example under
 `/private/tmp`): the default `/var/folders/...` is a symlink, and the stand-in and the CLI then
 name the transcript's folder differently, so nothing syncs.
+
+## The workbench's Gateway acceptance suite
+
+The same workflow runs `nexus-workbench`'s own acceptance suite
+(`crates/nexus-workbench/src/session_sync/gateway_e2e*`) against nectere-server: sync across a
+dropped connection and a Gateway restart, recovery with a recovery code, key rotation after a
+revocation, keys for a phone paired later, organization keys, computers, and phone control (prompts,
+approval answers and stop delivered to the running session). All 12 of these pass. One more test,
+`gateway_e2e::team`, is skipped: it needs Nexus UI's session endpoint and multi-person organizations
+(teams), which nectere does not have.
+
