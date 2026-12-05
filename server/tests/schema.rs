@@ -187,6 +187,45 @@ fn responses_match_the_nexus_contract() {
         Some(json!({ "approverDeviceId": a_id, "signature": B64.encode(a.sign(&message)) })),
     );
 
+    // Session sync: an agent session, then a thread with a sealed event and a signed key copy.
+    c.call("get", "/v1/tenants/me", "/v1/tenants/me", None);
+    c.call("get", "/v1/agents/access", "/v1/agents/access", None);
+    c.call("post", "/v1/agents/check", "/v1/agents/check", Some(json!({ "agent": "claude" })));
+    let (_, sess) = c.call("post", "/v1/agents/sessions", "/v1/agents/sessions", Some(json!({ "agent": "claude", "via": "subscription", "cwd": "/home/ada/acme" })));
+    let sid = sess["id"].as_str().unwrap_or_default().to_string();
+    c.call("post", "/v1/agents/sessions/{id}/heartbeat", &format!("/v1/agents/sessions/{sid}/heartbeat"), None);
+    c.call("post", "/v1/agents/sessions/{id}/end", &format!("/v1/agents/sessions/{sid}/end"), Some(json!({ "exitCode": 0, "durationMs": 1200 })));
+    let thread = uuid::Uuid::new_v4().hyphenated().to_string();
+    let content = e2e::ContentKey::generate(0);
+    let locked = content.lock_for(&thread, &a_id, &a.encryption_key()).expect("lock");
+    let sig = a.sign(&e2e::thread_key_message(&thread, 0, &a_id, &locked).expect("message"));
+    let tpath = format!("/v1/threads/{thread}");
+    c.call(
+        "put",
+        "/v1/threads/{threadId}/keys",
+        &format!("{tpath}/keys"),
+        Some(json!({ "keyVersion": 1, "senderDeviceId": a_id, "keys": [{ "deviceId": a_id, "lockedKey": B64.encode(&locked), "signature": B64.encode(sig) }] })),
+    );
+    let sealed = content.seal_event(&thread, 0, br#"{"kind":"session"}"#).expect("seal");
+    c.call(
+        "post",
+        "/v1/threads/{threadId}/events",
+        &format!("{tpath}/events"),
+        Some(json!({ "events": [{ "seq": 0, "at": 1, "agent": "claude", "keyVersion": 1, "sealed": B64.encode(&sealed), "status": "running" }] })),
+    );
+    c.call("get", "/v1/threads", "/v1/threads", None);
+    c.call("get", "/v1/threads/{threadId}", &tpath, None);
+    let (_, page) = c.call("get", "/v1/threads/{threadId}/events", &format!("{tpath}/events?after=-1&limit=500"), None);
+    let (_, copy) = c.call("get", "/v1/threads/{threadId}/keys", &format!("{tpath}/keys?device={a_id}&version=1"), None);
+    // The round trip: the device unlocks its copy and opens the event.
+    let unlocked = a
+        .unlock_content_key(&thread, 0, &a_id, &B64.decode(copy["lockedKey"].as_str().unwrap_or_default()).unwrap_or_default())
+        .expect("unlock");
+    let opened = unlocked
+        .open_event(&thread, 0, &B64.decode(page["events"][0]["sealed"].as_str().unwrap_or_default()).unwrap_or_default())
+        .expect("open");
+    assert_eq!(opened, br#"{"kind":"session"}"#);
+
     // Scoreboard: which of the contract's operations does nectere answer at all?
     let mut total = 0;
     let mut implemented = vec![];

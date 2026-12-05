@@ -22,6 +22,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tower_http::services::{ServeDir, ServeFile};
 
+mod sync;
+
 const USER_CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 #[derive(Clone)]
@@ -29,6 +31,8 @@ struct App {
     base: String,
     /// Dev mode (`NECTERE_AUTO_APPROVE`): approve a login the moment it starts, for unattended tests.
     auto_approve: bool,
+    /// when the server started (the built-in organization's `createdAt`)
+    started: String,
     inner: Arc<Mutex<Store>>,
 }
 
@@ -44,6 +48,8 @@ struct Store {
     devices: Vec<Value>,
     /// organization settings set with `PUT /v1/orgs/settings`
     org_settings: serde_json::Map<String, Value>,
+    /// agent sessions and synced threads
+    sync: sync::SyncState,
 }
 
 struct Pending {
@@ -65,6 +71,7 @@ async fn main() {
     let app = App {
         base: base.clone(),
         auto_approve,
+        started: humantime::format_rfc3339_seconds(std::time::SystemTime::now()).to_string(),
         inner: Arc::new(Mutex::new(Store::default())),
     };
     let router = Router::new()
@@ -75,6 +82,18 @@ async fn main() {
         .route("/readyz", get(readyz))
         .route("/v1/tenants", post(create_tenant))
         .route("/v1/orgs/settings", get(get_org_settings).put(put_org_settings))
+        .route("/v1/tenants/me", get(tenant_me))
+        .route("/v1/agents/access", get(sync::agent_access))
+        .route("/v1/agents/check", post(sync::agent_check))
+        .route("/v1/agents/sessions", get(sync::list_sessions).post(sync::open_session))
+        .route("/v1/agents/sessions/:id", get(sync::get_session))
+        .route("/v1/agents/sessions/:id/heartbeat", post(sync::heartbeat))
+        .route("/v1/agents/sessions/:id/end", post(sync::end_session))
+        .route("/v1/agents/sessions/:id/usage", post(sync::session_usage))
+        .route("/v1/threads", get(sync::list_threads))
+        .route("/v1/threads/:id", get(sync::get_thread))
+        .route("/v1/threads/:id/events", get(sync::read_events).post(sync::append_events))
+        .route("/v1/threads/:id/keys", get(sync::get_key).put(sync::put_keys))
         .route("/v1/devices", get(list_devices).post(register_device))
         .route("/v1/devices/:id/approve", post(approve_device))
         .route("/device", get(device_page))
@@ -133,6 +152,19 @@ async fn create_tenant(State(app): State<App>, Json(body): Json<Value>) -> Respo
         "apiKey": api_key,
     });
     (StatusCode::CREATED, Json(resp)).into_response()
+}
+
+/// `GET /v1/tenants/me` — the one built-in organization.
+async fn tenant_me(State(app): State<App>, headers: HeaderMap) -> Response {
+    if !authed(&app, &headers) {
+        return unauthenticated();
+    }
+    Json(json!({
+        "tenant": { "id": "local", "name": "Local", "createdAt": app.started, "slug": "local", "kind": "company" },
+        "user": { "id": "local-user", "email": "you@localhost" },
+        "role": "owner",
+    }))
+    .into_response()
 }
 
 fn org_settings(s: &Store) -> Value {

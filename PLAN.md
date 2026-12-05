@@ -42,7 +42,8 @@ Roadmap for nectere. Checked = done and verified.
 - [ ] Real accounts (today everyone is `you@localhost`)
 - [ ] Persist state (today in memory)
 - [ ] Revoke a device (`nexus devices revoke`)
-- [ ] `GET /v1/agents/sessions`, session-sync events, control — enough to drive a session
+- [x] Agent sessions (`/v1/agents/*`) and session sync (`/v1/threads`, sealed events, signed key copies)
+- [ ] Control — enough to drive a session (commands, stream, presence)
 
 ## Milestone 3 — CI, releases, docs
 - [x] Unit + integration tests (`server/tests/interop.rs`)
