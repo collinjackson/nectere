@@ -108,6 +108,16 @@ class Api {
   Future<Map<String, dynamic>> threadKey(String thread, String device, int version) =>
       _send('GET', '/v1/threads/$thread/keys?device=$device&version=$version');
 
+  // Computers: starting sessions on a computer that runs `nexus devices serve` (see computers.dart).
+  Future<Map<String, dynamic>> computers() => _send('GET', '/v1/computers');
+  Future<Map<String, dynamic>> submitComputerRequest(String computer, Map<String, dynamic> envelope) =>
+      _send('POST', '/v1/computers/$computer/requests', envelope);
+  Future<Map<String, dynamic>> computerRequest(String computer, String id) =>
+      _send('GET', '/v1/computers/$computer/requests/$id');
+  Future<Map<String, dynamic>> submitPairing(String inviter, Map<String, dynamic> envelope) =>
+      _send('POST', '/v1/devices/$inviter/pairing-requests', envelope);
+  Future<Map<String, dynamic>> pairingRequests(String inviter) => _send('GET', '/v1/devices/$inviter/pairing-requests');
+
   Future<Map<String, dynamic>> _call(String method, String path, [Object? body]) async {
     final uri = base.resolve(path);
     final res = switch (method) {

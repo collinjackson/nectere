@@ -12,6 +12,7 @@ import 'readable.dart';
 import 'crypto.dart' as crypto;
 import 'account.dart';
 import 'alerts.dart';
+import 'new_session.dart';
 import 'sessions.dart';
 
 /// The hosted build (`--dart-define=NECTERE_HOSTED=true`, on Firebase Hosting) talks to a server the
@@ -487,6 +488,12 @@ class _HomeState extends State<Home> {
       appBar: AppBar(
         title: const Text('nectere'),
         actions: [
+          FilledButton.tonalIcon(
+            onPressed: () => _newSession(context, h),
+            icon: const Icon(Icons.add),
+            label: const Text('New session'),
+          ),
+          const SizedBox(width: 8),
           if (Alerts.supported)
             IconButton(
               tooltip: Alerts.enabled ? 'Notifications on: turn off' : 'Notify me when a session needs me',
@@ -524,6 +531,18 @@ class _HomeState extends State<Home> {
         ),
       ]),
     );
+  }
+
+  /// Starts a session on one of your computers, then opens it.
+  Future<void> _newSession(BuildContext context, Sessions h) async {
+    final narrow = MediaQuery.sizeOf(context).width < 840;
+    final thread = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => NewSessionPage(hub: h)));
+    if (thread == null || !mounted) return;
+    if (narrow) {
+      _openSession(this.context, h, thread);
+    } else {
+      setState(() => selected = thread);
+    }
   }
 
   /// A narrow screen: the session on its own page.

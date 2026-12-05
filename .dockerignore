@@ -8,3 +8,5 @@ app/web/crypto
 docs
 *.md
 !README.md
+app/computers/node_modules
+app/web/computers.js

@@ -15,7 +15,7 @@ ARG WASM_BINDGEN_VERSION=0.2.130
 FROM --platform=$BUILDPLATFORM rust:${RUST_VERSION}-bookworm AS web
 ARG FLUTTER_VERSION
 ARG WASM_BINDGEN_VERSION
-RUN apt-get update && apt-get install -y --no-install-recommends clang llvm unzip xz-utils \
+RUN apt-get update && apt-get install -y --no-install-recommends clang llvm unzip xz-utils nodejs npm \
     && rm -rf /var/lib/apt/lists/*
 RUN git clone --depth 1 --branch ${FLUTTER_VERSION} https://github.com/flutter/flutter.git /opt/flutter \
     && /opt/flutter/bin/flutter --disable-analytics >/dev/null \

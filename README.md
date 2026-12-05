@@ -123,6 +123,22 @@ header comment).
 
 ![Answering an approval and sending a message from the web app](docs/images/control.jpg)
 
+**New session** starts one on a computer of yours that runs `nexus devices serve` (or the Nexus
+desktop app), in a folder it offers. On the computer:
+
+```sh
+nexus devices folders add ~/code/your-project   # the folders sessions may start in
+nexus devices control on
+nexus devices serve                              # --install starts it at login
+```
+
+Then choose the computer, the folder and a first message in the web app. The request is sealed to
+that computer and signed by this browser, as the phone app does it, and the computer's answer is
+signed and sealed back. If the computer answers only devices connected to it, connect this browser
+first: run `nexus devices phone` there, paste the link it prints into **Connect this browser to a
+computer**, and approve there once the code it shows matches this browser's. This uses the `nexus`
+repo's own protocol code (`app/computers/`, bundled into the page).
+
 The device crypto is the same vendored code the CLI uses, compiled to WebAssembly. The browser keeps
 its device key encrypted, with a key that WebCrypto will not export, and the server sends a strict
 Content-Security-Policy so only the app's own scripts run on its pages. See

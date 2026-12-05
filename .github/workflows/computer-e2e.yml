@@ -1,0 +1,82 @@
+name: computer-e2e
+
+# Starting a session from the web app on a real computer (e2e/tests/computer.spec.ts): the `nexus`
+# CLI, built from the nexus repo at NEXUS_COMMIT, pairs with the browser, connects it with
+# `nexus devices phone` and runs `nexus devices serve`; the browser lists its folder, starts a
+# session there and messages it. Separate from ci.yml because building the CLI takes a while.
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", "server/**", "crypto/**", "crypto-wasm/**", "e2e/**", "tools/build_web.sh", ".github/workflows/computer-e2e.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: computer-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep equal to the commit in app/computers/kit/README.md: the protocol files come from it.
+  NEXUS_COMMIT: 5380bec5b30e57b4219400a3dcff91adead7cafd
+
+jobs:
+  computer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: nexus-xyz/nexus
+          ref: ${{ env.NEXUS_COMMIT }}
+          path: nexus-src
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            nexus-src -> target
+          key: computer-${{ env.NEXUS_COMMIT }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: ./tools/build_web.sh
+      - name: Build the server
+        run: cargo build -p nectere-server --bin nectere-server
+      - name: Build the nexus CLI (its own toolchain, from rust-toolchain.toml)
+        working-directory: nexus-src
+        run: cargo build --locked -p nexus-cli --bin nexus
+      - name: Install Playwright
+        working-directory: e2e
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Playwright
+        working-directory: e2e
+        env:
+          NECTERE_E2E_URL: http://localhost:8830
+          OWNER_TOKEN: e2e-owner-token
+          NEXUS_BIN: ${{ github.workspace }}/nexus-src/target/debug/nexus
+        run: |
+          (cd .. && NECTERE_DATA=:memory: NECTERE_OWNER_TOKEN=$OWNER_TOKEN PORT=8830 ./target/debug/nectere-server > server.log 2>&1 &)
+          for i in $(seq 1 30); do curl -fs http://localhost:8830/readyz && break; sleep 1; done
+          npx playwright test tests/computer.spec.ts
+      - name: Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: computer-e2e-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+            server.log

@@ -1,0 +1,14 @@
+{
+  "name": "nectere-computers",
+  "private": true,
+  "type": "module",
+  "description": "The Nexus computer protocol for nectere's web app, bundled into app/web/computers.js",
+  "scripts": {
+    "build": "esbuild index.ts --bundle --format=esm --target=es2022 --outfile=../web/computers.js",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  }
+}
