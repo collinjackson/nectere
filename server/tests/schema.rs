@@ -8,111 +8,12 @@
 use base64::Engine;
 use nectere_crypto::e2e::{self, DeviceKey};
 use serde_json::{json, Value};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
-const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+mod common;
+use common::{contract, Checker, Server, B64};
 const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
-
-struct Server(Child);
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-    }
-}
-
-fn contract() -> Value {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../conformance/nexus-openapi.json");
-    serde_json::from_slice(&std::fs::read(path).expect("read the contract")).expect("parse the contract")
-}
-
-/// Escapes a JSON-pointer segment.
-fn seg(s: &str) -> String {
-    s.replace('~', "~0").replace('/', "~1").replace('{', "%7B").replace('}', "%7D")
-}
-
-/// Follows a `#/components/...` `$ref` inside the contract.
-fn resolve<'a>(spec: &'a Value, v: &'a Value) -> &'a Value {
-    match v.get("$ref").and_then(Value::as_str) {
-        Some(r) => spec.pointer(r.trim_start_matches('#')).expect("dangling $ref"),
-        None => v,
-    }
-}
-
-struct Checker {
-    spec: Value,
-    http: reqwest::blocking::Client,
-    base: String,
-    token: Option<String>,
-    failures: Vec<String>,
-    checked: usize,
-}
-
-impl Checker {
-    /// Sends one request and checks the response against the contract for `method template`.
-    fn call(&mut self, method: &str, template: &str, path: &str, body: Option<Value>) -> (u16, Value) {
-        let url = format!("{}{}", self.base, path);
-        let mut req = match method {
-            "get" => self.http.get(&url),
-            "post" => self.http.post(&url),
-            "put" => self.http.put(&url),
-            "delete" => self.http.delete(&url),
-            _ => unreachable!(),
-        };
-        if let Some(t) = &self.token {
-            req = req.bearer_auth(t);
-        }
-        if let Some(b) = body {
-            req = req.json(&b);
-        }
-        let resp = req.send().expect("request");
-        let status = resp.status().as_u16();
-        let text = resp.text().unwrap_or_default();
-        let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        self.check(method, template, status, &value);
-        (status, value)
-    }
-
-    fn check(&mut self, method: &str, template: &str, status: u16, body: &Value) {
-        self.checked += 1;
-        let label = format!("{} {template} → {status}", method.to_uppercase());
-        let Some(op) = self.spec["paths"][template].get(method) else {
-            self.failures.push(format!("{label}: the contract has no such operation"));
-            return;
-        };
-        let responses = &op["responses"];
-        let (key, response) = match responses.get(status.to_string()) {
-            Some(r) => (status.to_string(), r),
-            None => match responses.get("default") {
-                // `default` covers errors; a success the contract doesn't list is a deviation.
-                Some(r) if status >= 400 => ("default".to_string(), r),
-                _ => {
-                    let listed: Vec<&String> = responses.as_object().map(|o| o.keys().collect()).unwrap_or_default();
-                    self.failures.push(format!("{label}: status not in the contract (lists {listed:?})"));
-                    return;
-                }
-            },
-        };
-        let response = resolve(&self.spec, response);
-        if response.pointer("/content/application~1json/schema").is_none() {
-            return; // no body schema to check
-        }
-        // Validate against the schema in place, so its `$ref`s resolve within the contract.
-        let pointer = if responses.get(&key).and_then(|r| r.get("$ref")).is_some() {
-            format!("{}/content/application~1json/schema", responses[&key]["$ref"].as_str().unwrap())
-        } else {
-            format!("#/paths/{}/{method}/responses/{key}/content/application~1json/schema", seg(template))
-        };
-        let mut root = self.spec.clone();
-        root["$ref"] = json!(pointer);
-        root["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
-        let validator = jsonschema::validator_for(&root).expect("compile the schema");
-        let errors: Vec<String> = validator.iter_errors(body).take(5).map(|e| format!("{} at {}", e, e.instance_path)).collect();
-        if !errors.is_empty() {
-            self.failures.push(format!("{label}: body does not match the contract:\n      {}", errors.join("\n      ")));
-        }
-    }
-}
 
 #[test]
 fn responses_match_the_nexus_contract() {
@@ -237,6 +138,7 @@ fn responses_match_the_nexus_contract() {
     )
     .expect("parse scope.json");
     let core: Vec<String> = scope["core"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect();
+    let not_applicable = scope["notApplicable"].as_object().cloned().unwrap_or_default();
     // area -> (implemented, total)
     let mut areas: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
     let mut total = 0;
@@ -250,6 +152,10 @@ fn responses_match_the_nexus_contract() {
             }
             total += 1;
             let tag = item[m]["tags"][0].as_str().unwrap_or("(untagged)").to_string();
+            let op = format!("{} {template}", m.to_uppercase());
+            if not_applicable.contains_key(&op) {
+                continue; // listed in COVERAGE.md, counted nowhere
+            }
             areas.entry(tag.clone()).or_default().1 += 1;
             let path = template.split('/').map(|s| if s.starts_with('{') { "x" } else { s }).collect::<Vec<_>>().join("/");
             let url = format!("{}{}", c.base, path);
@@ -297,6 +203,12 @@ fn responses_match_the_nexus_contract() {
     for (tag, (done, n)) in rows {
         let name = tag.trim_start_matches("Nexus Gateway › ");
         table += &format!("| {name} | {done}/{n} | {} |\n", if core.contains(tag) { "yes" } else { "" });
+    }
+    if !not_applicable.is_empty() {
+        table += "\nNot applicable to a self-hosted server (`scope.json`), counted nowhere:\n\n";
+        for (op, why) in &not_applicable {
+            table += &format!("- `{op}`: {}\n", why.as_str().unwrap_or(""));
+        }
     }
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../conformance");
     std::fs::write(format!("{dir}/coverage.json"), serde_json::to_string_pretty(&badge).unwrap() + "\n").unwrap();

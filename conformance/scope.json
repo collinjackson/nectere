@@ -7,5 +7,9 @@
     "Nexus Gateway › Synced sessions",
     "Nexus Gateway › Agents",
     "Nexus Gateway › Computers"
-  ]
+  ],
+  "notApplicable": {
+    "GET /v1/desktop/download-access": "Authorizes Nexus employees to download Nexus's internal desktop builds from Nexus's own servers."
+  },
+  "aboutNotApplicable": "Operations in a core area that cannot apply to a self-hosted server. They leave the core count; each needs a reason a reader can check."
 }

@@ -23,6 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tower_http::services::{ServeDir, ServeFile};
 
+mod areas;
 mod store;
 mod sync;
 
@@ -58,6 +59,10 @@ struct Store {
     sync: sync::SyncState,
     /// where every change is also written; `None` keeps nothing
     db: Option<store::Db>,
+    /// The API areas' own state (`areas/`): collection name -> id -> JSON document. Use the
+    /// `doc_*` methods, which also write to the database.
+    #[allow(dead_code)] // for areas/; drop once they use it
+    docs: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Value>>,
 }
 
 impl Store {
@@ -80,6 +85,37 @@ impl Store {
 
     fn has_token(&self, token: &str) -> bool {
         self.tokens.contains(&store::token_hash(token))
+    }
+
+    /// Forgets a token (logout, revoke) in memory and on disk.
+    #[allow(dead_code)] // for areas/; drop once they use it
+    fn remove_token(&mut self, token: &str) {
+        let hash = store::token_hash(token);
+        self.tokens.remove(&hash);
+        self.persist("a revoked token", |db| db.delete_token_hash(&hash));
+    }
+
+    #[allow(dead_code)] // for areas/; drop once they use it
+    fn doc_get(&self, collection: &str, id: &str) -> Option<&Value> {
+        self.docs.get(collection)?.get(id)
+    }
+
+    /// Every document of a collection, in id order.
+    #[allow(dead_code)] // for areas/; drop once they use it
+    fn doc_list(&self, collection: &str) -> Vec<Value> {
+        self.docs.get(collection).map(|c| c.values().cloned().collect()).unwrap_or_default()
+    }
+
+    #[allow(dead_code)] // for areas/; drop once they use it
+    fn doc_put(&mut self, collection: &str, id: &str, doc: Value) {
+        self.persist(collection, |db| db.put_doc(collection, id, &doc));
+        self.docs.entry(collection.to_string()).or_default().insert(id.to_string(), doc);
+    }
+
+    #[allow(dead_code)] // for areas/; drop once they use it
+    fn doc_delete(&mut self, collection: &str, id: &str) -> Option<Value> {
+        self.persist(collection, |db| db.delete_doc(collection, id));
+        self.docs.get_mut(collection)?.remove(id)
     }
 }
 
@@ -142,6 +178,10 @@ async fn main() {
         devices: loaded.devices,
         org_settings: loaded.org_settings,
         sync: sync::SyncState::restore(loaded.sessions, loaded.threads),
+        docs: loaded.docs.into_iter().fold(Default::default(), |mut all: std::collections::BTreeMap<_, std::collections::BTreeMap<_, _>>, (c, i, d)| {
+            all.entry(c).or_default().insert(i, d);
+            all
+        }),
         ..Store::default()
     };
     store.db = Some(db);
@@ -177,6 +217,7 @@ async fn main() {
         .route("/v1/devices/:id/approve", post(approve_device))
         .route("/device", get(device_page))
         .route("/device/approve", post(approve))
+        .merge(areas::routes())
         .route("/v1/*rest", axum::routing::any(not_found));
     // The web app (app/, built with Flutter) is served at `/` when its build is present.
     let router = match web_dir() {
@@ -530,6 +571,19 @@ async fn log_request(req: Request, next: Next) -> Response {
     let resp = next.run(req).await;
     eprintln!("<-- {} {method} {uri}", resp.status());
     resp
+}
+
+/// The bearer token on a request, if any.
+#[allow(dead_code)] // for areas/; drop once they use it
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers.get("authorization")?.to_str().ok()?.strip_prefix("Bearer ")
+}
+
+/// The answer for an operation nectere deliberately does not implement (yet). The coverage probe
+/// counts it as missing, like a route that does not exist.
+#[allow(dead_code)] // for areas/; drop once they use it
+fn not_implemented(path: &str) -> Response {
+    api_error(StatusCode::NOT_FOUND, "not_found", &format!("not implemented: {path}"))
 }
 
 /// 404 that names the path, so unimplemented endpoints a client needs show up in the log.

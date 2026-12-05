@@ -27,6 +27,8 @@ pub struct Loaded {
     pub sessions: Vec<Value>,
     /// (thread id, metadata, events in order, key copies)
     pub threads: Vec<(String, Value, Vec<Value>, Vec<Value>)>,
+    /// (collection, id, document) from the generic `docs` table
+    pub docs: Vec<(String, String, Value)>,
 }
 
 impl Db {
@@ -48,6 +50,7 @@ impl Db {
              CREATE TABLE IF NOT EXISTS sessions (pos INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, doc TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS events (thread TEXT NOT NULL, seq INTEGER NOT NULL, doc TEXT NOT NULL, PRIMARY KEY (thread, seq));
+             CREATE TABLE IF NOT EXISTS docs (collection TEXT NOT NULL, id TEXT NOT NULL, doc TEXT NOT NULL, PRIMARY KEY (collection, id));
              CREATE TABLE IF NOT EXISTS thread_keys (thread TEXT NOT NULL, version INTEGER NOT NULL, device TEXT NOT NULL, doc TEXT NOT NULL, PRIMARY KEY (thread, version, device));",
         )?;
         // Owner-only file permissions (it holds token hashes and the owner token).
@@ -124,6 +127,45 @@ impl Db {
         tx.commit()
     }
 
+    /// Writes one document of a collection (the generic store the API areas use).
+    #[allow(dead_code)] // for areas/; drop once they use it
+    pub fn put_doc(&self, collection: &str, id: &str, doc: &Value) -> rusqlite::Result<()> {
+        self.0.execute(
+            "INSERT INTO docs (collection, id, doc) VALUES (?1, ?2, ?3) ON CONFLICT(collection, id) DO UPDATE SET doc = excluded.doc",
+            params![collection, id, doc.to_string()],
+        )?;
+        Ok(())
+    }
+
+    #[allow(dead_code)] // for areas/; drop once they use it
+    pub fn delete_doc(&self, collection: &str, id: &str) -> rusqlite::Result<()> {
+        self.0.execute("DELETE FROM docs WHERE collection = ?1 AND id = ?2", params![collection, id])?;
+        Ok(())
+    }
+
+    /// Removes a synced thread with its events and key copies.
+    #[allow(dead_code)] // for areas/; drop once they use it
+    pub fn delete_thread(&mut self, id: &str) -> rusqlite::Result<()> {
+        let tx = self.0.transaction()?;
+        for table in ["events", "thread_keys"] {
+            tx.execute(&format!("DELETE FROM {table} WHERE thread = ?1"), params![id])?;
+        }
+        tx.execute("DELETE FROM threads WHERE id = ?1", params![id])?;
+        tx.commit()
+    }
+
+    #[allow(dead_code)] // for areas/; drop once they use it
+    pub fn delete_session(&self, id: &str) -> rusqlite::Result<()> {
+        self.0.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    #[allow(dead_code)] // for areas/; drop once they use it
+    pub fn delete_token_hash(&self, hash: &str) -> rusqlite::Result<()> {
+        self.0.execute("DELETE FROM tokens WHERE hash = ?1", params![hash])?;
+        Ok(())
+    }
+
     pub fn load(&self) -> rusqlite::Result<Loaded> {
         let docs = |sql: &str, arg: Option<&str>| -> rusqlite::Result<Vec<Value>> {
             let mut st = self.0.prepare(sql)?;
@@ -142,6 +184,10 @@ impl Db {
         if let Some(Value::Object(m)) = self.meta("org_settings")?.and_then(|t| serde_json::from_str(&t).ok()) {
             out.org_settings = m;
         }
+        let mut st = self.0.prepare("SELECT collection, id, doc FROM docs ORDER BY collection, id")?;
+        let rows: Vec<(String, String, String)> =
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+        out.docs = rows.into_iter().filter_map(|(c, i, d)| Some((c, i, serde_json::from_str(&d).ok()?))).collect();
         let mut st = self.0.prepare("SELECT id, doc FROM threads")?;
         let threads: Vec<(String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
         for (id, meta) in threads {

@@ -538,3 +538,9 @@ pub async fn get_key(
         None => api_error(StatusCode::NOT_FOUND, "not_found", "no copy for that device"),
     }
 }
+
+/// Whether a synced thread exists (for the API areas in `areas/`).
+#[allow(dead_code)] // for areas/; drop once they use it
+pub fn has_thread(s: &crate::Store, id: &str) -> bool {
+    s.sync.threads.contains_key(id)
+}
