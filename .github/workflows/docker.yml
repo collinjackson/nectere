@@ -51,13 +51,13 @@ jobs:
 
       - name: It starts and answers
         run: |
-          docker run -d --name n -p 8799:8799 nectere:ci
+          docker run -d --name nectere-smoke -p 8799:8799 nectere:ci
           for i in $(seq 1 30); do curl -fs http://127.0.0.1:8799/readyz && break; sleep 1; done
           curl -fs http://127.0.0.1:8799/readyz
           curl -fs -o /dev/null http://127.0.0.1:8799/
           curl -fs -o /dev/null http://127.0.0.1:8799/crypto/nectere_crypto_wasm_bg.wasm
-          docker logs n 2>&1 | grep -q "owner token for approving sign-ins"
-          test "$(docker inspect -f '{{.Config.User}}' n)" = nectere
+          docker logs nectere-smoke 2>&1 | grep -q "owner token for approving sign-ins"
+          test "$(docker inspect -f '{{.Config.User}}' nectere-smoke)" = nectere
 
       - name: Build both platforms and push
         uses: docker/build-push-action@v6
