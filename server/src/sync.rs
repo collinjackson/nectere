@@ -121,8 +121,17 @@ pub async fn agent_check(State(app): State<App>, headers: HeaderMap, Json(body):
     if !is_agent(agent) {
         return api_error(StatusCode::BAD_REQUEST, "invalid_request", "unknown agent");
     }
-    Json(json!({ "allowed": true, "agent": agent, "model": body.get("model").cloned().unwrap_or(Value::Null) }))
-        .into_response()
+    let model = body.get("model").cloned().unwrap_or(Value::Null);
+    // Every agent runs on the person's own subscription here; an organization that turned
+    // subscriptions off leaves no route at all.
+    if app.inner.lock().unwrap().org_settings.get("agentSubscriptions") == Some(&json!(false)) {
+        return Json(json!({
+            "allowed": false, "agent": agent, "model": model,
+            "reason": "This organization turned off subscription routes, and nectere has no other route.",
+        }))
+        .into_response();
+    }
+    Json(json!({ "allowed": true, "agent": agent, "model": model })).into_response()
 }
 
 /// `POST /v1/agents/sessions` — open a session record (metadata only).
@@ -187,7 +196,15 @@ pub async fn get_session(State(app): State<App>, headers: HeaderMap, Path(id): P
     if !authed(&app, &headers) {
         return unauthenticated();
     }
-    with_session(&app, &id, |_| {})
+    // `AgentSessionWithSpend`: nectere meters no calls (they go straight to the vendor), so zero.
+    let resp = with_session(&app, &id, |_| {});
+    if !resp.status().is_success() {
+        return resp;
+    }
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap_or_default();
+    let mut session: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    session["spend"] = json!({ "usd": 0, "calls": 0 });
+    Json(session).into_response()
 }
 
 /// `POST /v1/agents/sessions/{id}/heartbeat`.
@@ -531,7 +548,6 @@ pub async fn get_key(
 }
 
 /// Whether a synced thread exists (for the API areas in `areas/`).
-#[allow(dead_code)] // for areas/; drop once they use it
 pub fn has_thread(s: &crate::Store, id: &str) -> bool {
     s.sync.threads.contains_key(id)
 }

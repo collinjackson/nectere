@@ -257,7 +257,8 @@ CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are
   key; the Content-Security-Policy is what keeps foreign scripts off that page. Use a browser
   profile you trust.
 - **Not implemented yet:**
-  - driving or controlling sessions (sending prompts, approving tool calls)
+  - driving sessions from the web app (the server side of remote control is in place; the web app
+    does not send commands yet)
   - product modules (`nexus status` shows none)
   - a phone app
 

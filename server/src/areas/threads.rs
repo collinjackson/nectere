@@ -113,6 +113,7 @@ async fn delete_thread(State(app): State<App>, headers: HeaderMap, Path(id): Pat
     }
     let mut s = app.inner.lock().unwrap();
     let removed = sync::remove_thread(&mut s, &id);
+    crate::areas::devices::drop_thread_copies(&mut s, &id);
     if removed.is_none() && !is_deleted(&s, &id) {
         return not_found();
     }

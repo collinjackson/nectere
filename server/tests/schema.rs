@@ -145,11 +145,16 @@ fn responses_match_the_nexus_contract() {
     let mut implemented = vec![];
     let paths: Vec<(String, Value)> =
         c.spec["paths"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    for (template, item) in &paths {
-        for m in METHODS {
-            if item.get(m).is_none() {
-                continue;
-            }
+    // Every operation, with the ones that end the probe's own sign-in last: probing them for real
+    // revokes the token, and every later probe would then get 401.
+    let ends_sign_in = |m: &str, t: &str| m == "post" && t == "/v1/auth/logout";
+    let mut ops: Vec<(&str, &String, &Value)> = paths
+        .iter()
+        .flat_map(|(t, item)| METHODS.iter().filter(|m| item.get(**m).is_some()).map(move |m| (*m, t, item)))
+        .collect();
+    ops.sort_by_key(|(m, t, _)| ends_sign_in(m, t));
+    for (m, template, item) in ops {
+        {
             total += 1;
             let tag = item[m]["tags"][0].as_str().unwrap_or("(untagged)").to_string();
             let op = format!("{} {template}", m.to_uppercase());
@@ -168,7 +173,18 @@ fn responses_match_the_nexus_contract() {
             };
             let resp = req.bearer_auth(c.token.as_deref().unwrap()).send().expect("probe");
             let status = resp.status().as_u16();
-            let body: Value = resp.json().unwrap_or(Value::Null);
+            assert!(
+                status != 401 || ends_sign_in(m, template),
+                "{} {template} answered 401: an earlier probe revoked the probe's token",
+                m.to_uppercase()
+            );
+            // A live stream never ends: its status is the answer; do not wait for a body.
+            let streaming = resp
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|t| t.starts_with("text/event-stream"));
+            let body: Value = if streaming { Value::Null } else { resp.json().unwrap_or(Value::Null) };
             // The router's fallback says "not implemented: <path>"; a real route's 404 is about the resource.
             let missing = status == 404 && body["error"]["message"].as_str().is_some_and(|m| m.starts_with("not implemented"));
             if !missing && status != 405 {

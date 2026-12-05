@@ -9,7 +9,8 @@
     "Nexus Gateway › Computers"
   ],
   "notApplicable": {
-    "GET /v1/desktop/download-access": "Authorizes Nexus employees to download Nexus's internal desktop builds from Nexus's own servers."
+    "GET /v1/desktop/download-access": "Authorizes Nexus employees to download Nexus's internal desktop builds from Nexus's own servers.",
+    "POST /v1/auth/authorize": "Issues a PKCE code for the Nexus iPhone app, delivered only to that app's fixed redirect URIs (nexus.inc/app/device/authorize/done, xyz.nexus.app:/auth) through Nexus UI's server; nectere's apps sign in with the device flow."
   },
   "aboutNotApplicable": "Operations in a core area that cannot apply to a self-hosted server. They leave the core count; each needs a reason a reader can check."
 }

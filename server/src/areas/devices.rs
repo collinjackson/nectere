@@ -655,6 +655,20 @@ async fn put_org_thread_key(
 }
 
 /// Every stored copy of `collection` for `thread`, in key version order (the ids sort so).
+/// Drops the organization and team copies of a deleted thread's key (called by `areas/threads.rs`).
+pub(crate) fn drop_thread_copies(s: &mut Store, thread: &str) {
+    for collection in [ORG_THREAD_KEYS, TEAM_THREAD_KEYS] {
+        let ids: Vec<String> = s
+            .docs
+            .get(collection)
+            .map(|c| c.iter().filter(|(_, d)| d["threadId"] == thread).map(|(id, _)| id.clone()).collect())
+            .unwrap_or_default();
+        for id in ids {
+            s.doc_delete(collection, &id);
+        }
+    }
+}
+
 fn copies_for(s: &Store, collection: &str, thread: &str) -> Vec<Value> {
     s.doc_list(collection).into_iter().filter(|c| c["threadId"] == thread).collect()
 }

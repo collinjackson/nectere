@@ -61,7 +61,6 @@ struct Store {
     db: Option<store::Db>,
     /// The API areas' own state (`areas/`): collection name -> id -> JSON document. Use the
     /// `doc_*` methods, which also write to the database.
-    #[allow(dead_code)] // for areas/; drop once they use it
     docs: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Value>>,
 }
 
@@ -94,7 +93,6 @@ impl Store {
     }
 
     /// Forgets a token (logout, revoke) in memory and on disk.
-    #[allow(dead_code)] // for areas/; drop once they use it
     fn remove_token(&mut self, token: &str) {
         self.remove_token_hash(&store::token_hash(token));
     }
@@ -131,24 +129,20 @@ impl Store {
         true
     }
 
-    #[allow(dead_code)] // for areas/; drop once they use it
     fn doc_get(&self, collection: &str, id: &str) -> Option<&Value> {
         self.docs.get(collection)?.get(id)
     }
 
     /// Every document of a collection, in id order.
-    #[allow(dead_code)] // for areas/; drop once they use it
     fn doc_list(&self, collection: &str) -> Vec<Value> {
         self.docs.get(collection).map(|c| c.values().cloned().collect()).unwrap_or_default()
     }
 
-    #[allow(dead_code)] // for areas/; drop once they use it
     fn doc_put(&mut self, collection: &str, id: &str, doc: Value) {
         self.persist(collection, |db| db.put_doc(collection, id, &doc));
         self.docs.entry(collection.to_string()).or_default().insert(id.to_string(), doc);
     }
 
-    #[allow(dead_code)] // for areas/; drop once they use it
     fn doc_delete(&mut self, collection: &str, id: &str) -> Option<Value> {
         self.persist(collection, |db| db.delete_doc(collection, id));
         self.docs.get_mut(collection)?.remove(id)
@@ -510,7 +504,9 @@ async fn register_device(State(app): State<App>, headers: HeaderMap, Json(body):
     let now = humantime::format_rfc3339_seconds(std::time::SystemTime::now()).to_string();
     let id = format!("dev_{}", uuid::Uuid::new_v4().simple());
     let mut s = app.inner.lock().unwrap();
-    let first = s.devices.is_empty();
+    // The trust root is the first *device*. A passkey or recovery code never starts trusted: it is
+    // approved by a device (it cannot sign, so it could never approve anyone itself).
+    let first = kind == "device" && !s.devices.iter().any(|d| d["kind"] == "device");
     let device = json!({
         "id": id,
         "name": body.get("name").and_then(Value::as_str).unwrap_or("device"),
@@ -652,14 +648,12 @@ async fn log_request(req: Request, next: Next) -> Response {
 }
 
 /// The bearer token on a request, if any.
-#[allow(dead_code)] // for areas/; drop once they use it
 fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers.get("authorization")?.to_str().ok()?.strip_prefix("Bearer ")
 }
 
 /// The answer for an operation nectere deliberately does not implement (yet). The coverage probe
 /// counts it as missing, like a route that does not exist.
-#[allow(dead_code)] // for areas/; drop once they use it
 fn not_implemented(path: &str) -> Response {
     api_error(StatusCode::NOT_FOUND, "not_found", &format!("not implemented: {path}"))
 }

@@ -41,9 +41,14 @@ Roadmap for nectere. Checked = done and verified.
 - [ ] Real accounts (today everyone is `you@localhost`)
 - [x] Persist state: one SQLite file (`NECTERE_DATA`); tokens stored as hashes; tested across a
       hard restart
-- [ ] Revoke a device (`nexus devices revoke`)
+- [x] Revoke a device; recovery with a passkey or recovery code; org and team key copies
 - [x] Agent sessions (`/v1/agents/*`) and session sync (`/v1/threads`, sealed events, signed key copies)
-- [ ] Control — enough to drive a session (commands, stream, presence)
+- [x] Remote control on the server: runner leases, signed and encrypted Code commands (claim once,
+      result, cancel), computer requests and replies, presence, pairing relay, live streams (SSE)
+- [x] Session store: delete, privacy, ratings, live stream, presence; API tokens, logout, approving
+      a CLI sign-in from a signed-in app; agent routes, exports, conversations, memory, profiles
+- [x] Core protocol: 93/93 of the contract's core operations (2 not applicable; see
+      `conformance/COVERAGE.md`)
 
 ## Milestone 3 — CI, releases, docs
 - [x] Unit + integration tests (`server/tests/interop.rs`)
@@ -73,7 +78,8 @@ Roadmap for nectere. Checked = done and verified.
 - [ ] Push notifications
 
 ## Milestone 6 — driving sessions
-- [ ] Send a prompt / approve / stop; real-time updates (WebSocket)
+- [ ] Web app: send a prompt / approve / stop through the Code command endpoints; live updates
+      over the existing SSE streams
 - [ ] Several sessions at once
 
 ## Later

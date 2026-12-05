@@ -134,7 +134,6 @@ impl Db {
     }
 
     /// Writes one document of a collection (the generic store the API areas use).
-    #[allow(dead_code)] // for areas/; drop once they use it
     pub fn put_doc(&self, collection: &str, id: &str, doc: &Value) -> rusqlite::Result<()> {
         self.0.execute(
             "INSERT INTO docs (collection, id, doc) VALUES (?1, ?2, ?3) ON CONFLICT(collection, id) DO UPDATE SET doc = excluded.doc",
@@ -143,14 +142,12 @@ impl Db {
         Ok(())
     }
 
-    #[allow(dead_code)] // for areas/; drop once they use it
     pub fn delete_doc(&self, collection: &str, id: &str) -> rusqlite::Result<()> {
         self.0.execute("DELETE FROM docs WHERE collection = ?1 AND id = ?2", params![collection, id])?;
         Ok(())
     }
 
     /// Removes a synced thread with its events and key copies.
-    #[allow(dead_code)] // for areas/; drop once they use it
     pub fn delete_thread(&mut self, id: &str) -> rusqlite::Result<()> {
         let tx = self.0.transaction()?;
         for table in ["events", "thread_keys"] {
@@ -160,13 +157,6 @@ impl Db {
         tx.commit()
     }
 
-    #[allow(dead_code)] // for areas/; drop once they use it
-    pub fn delete_session(&self, id: &str) -> rusqlite::Result<()> {
-        self.0.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
-        Ok(())
-    }
-
-    #[allow(dead_code)] // for areas/; drop once they use it
     pub fn delete_token_hash(&self, hash: &str) -> rusqlite::Result<()> {
         self.0.execute("DELETE FROM tokens WHERE hash = ?1", params![hash])?;
         Ok(())
