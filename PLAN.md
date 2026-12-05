@@ -53,7 +53,7 @@ Roadmap for nectere. Checked = done and verified.
 ## Milestone 3 — CI, releases, docs
 - [x] Unit + integration tests (`server/tests/interop.rs`)
 - [x] `interop.yml`: the `nexus` CLI signs in, pairs, and is approved by `nectere`, under QEMU
-- [x] `release.yml`: `nectere` + `nectere-server` for linux-x64 + macOS-arm64; released as v0.2.0 – v0.4.0
+- [x] `release.yml`: `nectere` + `nectere-server` for linux-x64 + macOS-arm64; current release v0.4.0
 - [x] README as a self-hosting guide; CONTRIBUTING.md
 - [ ] linux-arm64 + macOS-x64 builds; signed macOS binaries
 

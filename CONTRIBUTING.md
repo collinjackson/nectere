@@ -152,8 +152,8 @@ accepts it.
 Push a tag that starts with `v`:
 
 ```sh
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.5.0
+git push origin v0.5.0
 ```
 
 `release.yml` then builds `nectere` and `nectere-server` in release mode for
