@@ -19,6 +19,21 @@ the web app does not work yet. Read [Current limitations](#current-limitations) 
 Not affiliated with or endorsed by Nexus Laboratories. "Nexus" names the protocol nectere is
 compatible with.
 
+## Run with Docker
+
+The quickest way to try it: one container with the server and the web app.
+
+```sh
+docker run -d --name nectere -p 8799:8799 -v nectere:/data ghcr.io/collinjackson/nectere:edge
+docker logs nectere    # shows the owner token, which you need to approve sign-ins
+```
+
+Then open <http://127.0.0.1:8799>. State (devices, sign-ins, synced sessions) lives in the `nectere`
+volume, so it survives restarts and upgrades. Images are built for amd64 and arm64: `edge` follows
+`main`, and `latest` and version tags (such as `0.5.0`) follow releases. The container runs as an
+unprivileged user and makes no outbound connections. [Configuration](#configuration) variables
+work as `-e NAME=value`.
+
 ## Install
 
 Prebuilt binaries are attached to the

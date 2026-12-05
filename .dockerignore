@@ -1,0 +1,10 @@
+# Only sources go into the build; everything generated is rebuilt inside it.
+.git
+target
+**/target
+app/build
+app/.dart_tool
+app/web/crypto
+docs
+*.md
+!README.md

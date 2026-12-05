@@ -82,5 +82,10 @@ Roadmap for nectere. Checked = done and verified.
       over the existing SSE streams
 - [ ] Several sessions at once
 
+## Milestone 7 — easy to try, then hosted
+- [x] Docker image (amd64 + arm64, non-root, `/data` volume) published to GHCR from CI
+- [ ] Real accounts: per-user isolation of devices, sessions and settings
+- [ ] Hosted playground (needs real accounts and rate limits first)
+
 ## Later
 - [ ] Remote access guide (TLS reverse proxy, Tailscale)
