@@ -86,7 +86,11 @@ Roadmap for nectere. Checked = done and verified.
 - [x] Docker image (amd64 + arm64, non-root, `/data` volume) published to GHCR from CI
 - [x] Accounts: each account's devices, sessions, settings and tokens in its own store and SQLite
       file; a registry maps sign-in tokens to accounts; the pre-accounts database becomes the owner's
-- [ ] Invites from the owner; sign-in with a passkey, or a password as fallback, on `/device`
+- [x] Owner invites (one-time links, 7 days); invitees choose a login and password (argon2id,
+      lockout after 5 wrong); sign-in on `/device` by login and password; owner lists and removes
+      accounts (removal deletes the account's file)
+- [ ] Passkeys on `/device` and the invite page
+- [ ] Web app: invite and manage people
 - [ ] Hosted playground (needs real accounts and rate limits first)
 
 ## Later

@@ -22,6 +22,14 @@ pub const OWNER_ID: &str = "local-user";
 pub const OWNER_TENANT: &str = "local";
 const ACCOUNTS: &str = "registry.accounts";
 const TOKENS: &str = "registry.tokens";
+const PASSWORDS: &str = "registry.passwords";
+const INVITES: &str = "registry.invites";
+
+/// How long an invite link works.
+pub const INVITE_TTL: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+/// Wrong passwords before a login is locked for `LOCKOUT`.
+const MAX_FAILURES: u32 = 5;
+const LOCKOUT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 /// How long a device sign-in code lives (`expires_in`).
 pub const LOGIN_TTL: std::time::Duration = std::time::Duration::from_secs(900);
@@ -30,6 +38,8 @@ pub const LOGIN_TTL: std::time::Duration = std::time::Duration::from_secs(900);
 pub struct Account {
     /// The person id (`userId`, `personId`).
     pub id: String,
+    /// What the person types to sign in: lower-case letters, digits, `.`, `_`, `-`.
+    pub login: String,
     /// The account's own organization (`tenantId`).
     pub tenant: String,
     pub name: String,
@@ -41,7 +51,7 @@ pub struct Account {
 
 impl Account {
     fn to_json(&self) -> Value {
-        json!({ "id": self.id, "tenant": self.tenant, "name": self.name, "email": self.email,
+        json!({ "id": self.id, "login": self.login, "tenant": self.tenant, "name": self.name, "email": self.email,
                 "role": self.role, "createdAt": self.created_at })
     }
 
@@ -49,6 +59,7 @@ impl Account {
         let s = |k: &str| v[k].as_str().map(str::to_string);
         Some(Account {
             id: s("id")?,
+            login: s("login").unwrap_or_else(|| if v["id"] == OWNER_ID { "owner".into() } else { s("id").unwrap_or_default() }),
             tenant: s("tenant")?,
             name: s("name").unwrap_or_default(),
             email: s("email").unwrap_or_default(),
@@ -58,10 +69,11 @@ impl Account {
     }
 
     /// A new member account with fresh ids.
-    pub fn new_member(name: &str, email: &str) -> Account {
+    pub fn new_member(login: &str, name: &str, email: &str) -> Account {
         let short = || uuid::Uuid::new_v4().simple().to_string()[..20].to_string();
         Account {
             id: format!("usr_{}", short()),
+            login: login.to_string(),
             tenant: format!("org_{}", short()),
             name: name.to_string(),
             email: email.to_string(),
@@ -69,6 +81,20 @@ impl Account {
             created_at: now(),
         }
     }
+}
+
+/// Logins: 2 to 32 of lower-case letters, digits, `.`, `_` and `-`, starting with a letter or digit.
+pub fn check_login_rules(login: &str) -> Result<(), &'static str> {
+    let ok = (2..=32).contains(&login.len())
+        && login.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+        && login.as_bytes()[0].is_ascii_alphanumeric();
+    if ok { Ok(()) } else { Err("a login is 2 to 32 lower-case letters, digits, '.', '_' or '-'") }
+}
+
+/// Passwords: 10 to 256 characters.
+pub fn check_password_rules(password: &str) -> Result<(), &'static str> {
+    let n = password.chars().count();
+    if (10..=256).contains(&n) { Ok(()) } else { Err("a password is 10 to 256 characters") }
 }
 
 pub fn now() -> String {
@@ -97,6 +123,12 @@ pub struct Registry {
     pub accounts: BTreeMap<String, Account>,
     /// sign-in token hash -> account id
     tokens: HashMap<String, String>,
+    /// account id -> argon2id hash (PHC string)
+    passwords: HashMap<String, String>,
+    /// SHA-256 of an invite code -> the invite
+    invites: HashMap<String, Value>,
+    /// login -> (wrong passwords in a row, locked until)
+    failures: HashMap<String, (u32, Option<SystemTime>)>,
     /// device_code -> pending sign-in
     pub logins: HashMap<String, Pending>,
     /// user_code -> device_code
@@ -146,6 +178,130 @@ impl Registry {
         self.persist(key, |db| db.set_meta(key, value));
     }
 
+    pub fn account_by_login(&self, login: &str) -> Option<&Account> {
+        self.accounts.values().find(|a| a.login == login)
+    }
+
+    /// Sets an account's password (argon2id).
+    pub fn set_password(&mut self, account: &str, password: &str) -> Result<(), &'static str> {
+        check_password_rules(password)?;
+        use argon2::password_hash::{rand_core::OsRng, PasswordHasher, SaltString};
+        let salt = SaltString::generate(&mut OsRng);
+        let hash = argon2::Argon2::default()
+            .hash_password(password.as_bytes(), &salt)
+            .map_err(|_| "could not hash the password")?
+            .to_string();
+        let doc = json!({ "hash": hash });
+        self.persist("a password", |db| db.put_doc(PASSWORDS, account, &doc));
+        self.passwords.insert(account.to_string(), hash);
+        Ok(())
+    }
+
+    /// The account whose login and password these are. Wrong passwords lock the login for a while;
+    /// an unknown login answers like a wrong password, after the same work.
+    pub fn check_password(&mut self, login: &str, password: &str) -> Result<String, &'static str> {
+        let now = SystemTime::now();
+        if let Some((_, Some(until))) = self.failures.get(login) {
+            if now < *until {
+                return Err("too many wrong passwords: try again in 15 minutes");
+            }
+        }
+        let account = self.account_by_login(login).map(|a| a.id.clone());
+        let hash = account.as_ref().and_then(|a| self.passwords.get(a)).cloned();
+        use argon2::password_hash::{PasswordHash, PasswordVerifier};
+        // An unknown login is checked against a real hash of a random password, so it takes as long
+        // as a known one and does not reveal which logins exist.
+        static DUMMY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let dummy = DUMMY.get_or_init(|| {
+            use argon2::password_hash::{rand_core::OsRng, PasswordHasher, SaltString};
+            let random = uuid::Uuid::new_v4().to_string();
+            argon2::Argon2::default()
+                .hash_password(random.as_bytes(), &SaltString::generate(&mut OsRng))
+                .map(|h| h.to_string())
+                .unwrap_or_default()
+        });
+        let phc = hash.clone().unwrap_or_else(|| dummy.clone());
+        let ok = PasswordHash::new(&phc)
+            .map(|h| argon2::Argon2::default().verify_password(password.as_bytes(), &h).is_ok())
+            .unwrap_or(false);
+        match (ok && hash.is_some(), account) {
+            (true, Some(a)) => {
+                self.failures.remove(login);
+                Ok(a)
+            }
+            _ => {
+                let entry = self.failures.entry(login.to_string()).or_insert((0, None));
+                entry.0 += 1;
+                if entry.0 >= MAX_FAILURES {
+                    *entry = (0, Some(now + LOCKOUT));
+                }
+                Err("that login and password do not match")
+            }
+        }
+    }
+
+    pub fn has_password(&self, account: &str) -> bool {
+        self.passwords.contains_key(account)
+    }
+
+    /// A new invite link's code (shown once; only its hash is kept).
+    pub fn create_invite(&mut self, by: &str) -> (String, SystemTime) {
+        let code = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+        let expires = SystemTime::now() + INVITE_TTL;
+        let doc = json!({ "createdBy": by, "createdAt": now(),
+            "expiresAt": humantime::format_rfc3339_seconds(expires).to_string(), "usedBy": null });
+        let id = store::token_hash(&code);
+        self.persist("an invite", |db| db.put_doc(INVITES, &id, &doc));
+        self.invites.insert(id, doc);
+        (code, expires)
+    }
+
+    /// Whether an invite code can still be used.
+    pub fn invite_open(&self, code: &str) -> bool {
+        self.invites.get(&store::token_hash(code)).is_some_and(|i| {
+            i["usedBy"].is_null()
+                && i["expiresAt"]
+                    .as_str()
+                    .and_then(|e| humantime::parse_rfc3339(e).ok())
+                    .is_some_and(|e| SystemTime::now() < e)
+        })
+    }
+
+    /// Uses an invite: a new member account with this login and password.
+    pub fn redeem_invite(&mut self, code: &str, login: &str, name: &str, password: &str) -> Result<Account, &'static str> {
+        if !self.invite_open(code) {
+            return Err("this invite link has expired or was already used");
+        }
+        check_login_rules(login)?;
+        if self.account_by_login(login).is_some() {
+            return Err("that login is taken");
+        }
+        check_password_rules(password)?;
+        let name = name.trim();
+        let account = Account::new_member(login, if name.is_empty() { login } else { name }, "");
+        self.add_account(account.clone());
+        self.set_password(&account.id, password)?;
+        let id = store::token_hash(code);
+        if let Some(i) = self.invites.get_mut(&id) {
+            i["usedBy"] = json!(account.id);
+            let doc = i.clone();
+            self.persist("an invite", |db| db.put_doc(INVITES, &id, &doc));
+        }
+        Ok(account)
+    }
+
+    /// Removes a member: the account, its password and every token. Its store is the caller's to drop.
+    pub fn remove_account(&mut self, account: &str) {
+        self.accounts.remove(account);
+        self.persist("an account", |db| db.delete_doc(ACCOUNTS, account));
+        if self.passwords.remove(account).is_some() {
+            self.persist("a password", |db| db.delete_doc(PASSWORDS, account));
+        }
+        for hash in self.hashes_of(account) {
+            self.remove_token_hash(&hash);
+        }
+    }
+
     /// The device sign-in waiting under `user_code`: when it started. `None` once it is approved,
     /// denied or expired, or for an unknown code.
     pub fn pending_login(&self, user_code: &str) -> Option<SystemTime> {
@@ -181,6 +337,14 @@ impl World {
                         reg.tokens.insert(id.clone(), a.to_string());
                     }
                 }
+                PASSWORDS => {
+                    if let Some(h) = doc["hash"].as_str() {
+                        reg.passwords.insert(id.clone(), h.to_string());
+                    }
+                }
+                INVITES => {
+                    reg.invites.insert(id.clone(), doc.clone());
+                }
                 _ => {}
             }
         }
@@ -188,6 +352,7 @@ impl World {
         if !reg.accounts.contains_key(OWNER_ID) {
             reg.add_account(Account {
                 id: OWNER_ID.into(),
+                login: "owner".into(),
                 tenant: OWNER_TENANT.into(),
                 name: "Owner".into(),
                 email: "you@localhost".into(),
@@ -203,6 +368,21 @@ impl World {
             registry: Arc::new(Mutex::new(reg)),
             stores: Mutex::new(HashMap::new()),
             data: (data != ":memory:").then(|| PathBuf::from(data)),
+        }
+    }
+
+    /// Removes a member account: its registry entries, its loaded store and its file.
+    pub fn remove(&self, account: &str) {
+        if account == OWNER_ID {
+            return;
+        }
+        self.registry.lock().unwrap().remove_account(account);
+        self.stores.lock().unwrap().remove(account);
+        if self.data.is_some() {
+            let path = self.store_path(account);
+            for suffix in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{path}{suffix}"));
+            }
         }
     }
 

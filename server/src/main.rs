@@ -24,6 +24,7 @@ use tower_http::services::{ServeDir, ServeFile};
 
 mod accounts;
 mod areas;
+mod people;
 mod store;
 mod sync;
 
@@ -254,6 +255,7 @@ async fn main() {
         .route("/device", get(device_page))
         .route("/device/approve", post(approve))
         .merge(areas::routes())
+        .merge(people::routes())
         .route("/v1/*rest", axum::routing::any(not_found));
     // The web app (app/, built with Flutter) is served at `/` when its build is present.
     let router = match web_dir() {
@@ -307,7 +309,9 @@ async fn create_tenant(State(app): State<App>, Json(body): Json<Value>) -> Respo
     }
     let name = body.get("name").and_then(Value::as_str).unwrap_or("Personal");
     let email = body.get("email").and_then(Value::as_str).unwrap_or("");
-    let account = Account::new_member(name, email);
+    let mut account = Account::new_member("", name, email);
+    // Signed up through the API (no password): its login is its id until it sets one.
+    account.login = account.id.clone();
     app.world.registry.lock().unwrap().add_account(account.clone());
     let api_key = format!("nx_{}", uuid::Uuid::new_v4().simple());
     let store = app.world.store(&account.id).expect("the new account");
@@ -559,8 +563,11 @@ fn device_form(code: &str, note: &str) -> String {
          <p>Only approve a code you started yourself, on a device you are holding.</p>{note}\
          <form method=post action='/device/approve'>\
          <p><label>Code<br><input name=user_code value='{code}' autocomplete=off style='font-size:1.2rem'></label></p>\
-         <p><label>Owner token<br><input name=owner_token type=password autocomplete=current-password style='font-size:1.2rem'></label></p>\
-         <button style='font-size:1.1rem;padding:.5rem 1rem'>Approve</button>\
+         <p><label>Login<br><input name=login autocomplete=username autocapitalize=none style='font-size:1.2rem'></label></p>\
+         <p><label>Password<br><input name=password type=password autocomplete=current-password style='font-size:1.2rem'></label></p>\
+         <details><summary>Or sign in as the server's owner</summary>\
+         <p><label>Owner token<br><input name=owner_token type=password autocomplete=off style='font-size:1.2rem'></label></p></details>\
+         <p><button style='font-size:1.1rem;padding:.5rem 1rem'>Approve</button></p>\
          </form></body>"
     )
 }
@@ -574,6 +581,10 @@ async fn device_page(Query(q): Query<CodeQuery>) -> Response {
 struct ApproveForm {
     user_code: String,
     #[serde(default)]
+    login: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
     owner_token: String,
 }
 
@@ -582,17 +593,31 @@ fn same_secret(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// `POST /device/approve` — with the owner token, mark the login approved and mint a token.
+/// `POST /device/approve` — signs a person in (login and password, or the owner token) and approves
+/// the code for their account.
 async fn approve(State(app): State<App>, Form(f): Form<ApproveForm>) -> Response {
     let code = clean_code(&f.user_code);
-    if !same_secret(&f.owner_token, &app.owner_token) {
-        let note = "<p style='color:#b00'>That owner token is not right. The server prints it when it starts.</p>";
-        let mut r = locked_down(device_form(&code, note));
-        *r.status_mut() = StatusCode::FORBIDDEN;
-        return r;
-    }
-    // The owner token signs the owner in.
-    let account = OWNER_ID;
+    let refuse = |status: StatusCode, why: &str| {
+        let note = format!("<p style='color:#b00'>{}</p>", people::esc(why));
+        let mut r = locked_down(device_form(&code, &note));
+        *r.status_mut() = status;
+        r
+    };
+    let account = if !f.login.trim().is_empty() {
+        let login = f.login.trim().to_lowercase();
+        match app.world.registry.lock().unwrap().check_password(&login, &f.password) {
+            Ok(id) => id,
+            Err(why) => return refuse(StatusCode::FORBIDDEN, why),
+        }
+    } else if same_secret(&f.owner_token, &app.owner_token) {
+        OWNER_ID.to_string()
+    } else {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "Enter your login and password (or the owner token, which the server prints when it starts).",
+        );
+    };
+    let account = account.as_str();
     let Some(device_code) = ({
         let reg = app.world.registry.lock().unwrap();
         reg.pending_login(&code).and_then(|_| reg.by_user.get(&code).cloned())
@@ -626,7 +651,8 @@ const WEB_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval';
 /// Security headers for the web app's pages and files. API answers and the `/device` page (which
 /// sets its own stricter policy) are left alone.
 async fn web_headers(req: Request, next: Next) -> Response {
-    let api = req.uri().path().starts_with("/v1/") || req.uri().path() == "/readyz";
+    let path = req.uri().path();
+    let api = path.starts_with("/v1/") || path.starts_with("/nectere/v1/") || path == "/readyz";
     let mut resp = next.run(req).await;
     let h = resp.headers_mut();
     if !api && !h.contains_key(axum::http::header::CONTENT_SECURITY_POLICY) {

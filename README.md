@@ -68,15 +68,15 @@ as described in [CONTRIBUTING.md](CONTRIBUTING.md).
 ```
 
 ```
-data: /home/you/.local/share/nectere/server.db (0 devices, 0 sessions, 0 synced threads)
+data: /home/you/.local/share/nectere/server.db (1 account(s); owner: 0 devices, 0 synced threads)
 owner token for approving sign-ins: 7KQ2M9XRPW4HJ3NBTC6VDFGY
   (generated and saved; it stays the same across restarts. Set NECTERE_OWNER_TOKEN to choose your own.)
 serving the web app from …/web
 nectere-server listening on 127.0.0.1:8799, public http://127.0.0.1:8799
 ```
 
-The **owner token** is the password for approving sign-ins: every sign-in, from the web app or a
-CLI, ends on the server's `/device` page, which asks for it. The server makes one the first time it
+The **owner token** signs in the server's owner: every sign-in, from the web app or a CLI, ends on
+the server's `/device` page, which asks for a login and password, or the owner token for the owner. The server makes one the first time it
 starts and saves it; later starts do not print it again (set `NECTERE_SHOW_OWNER_TOKEN=1` to see
 it). To choose your own, set `NECTERE_OWNER_TOKEN`.
 
@@ -95,7 +95,8 @@ Open the server's address, <http://127.0.0.1:8799>, in a browser. Nothing else t
 
 ![The nectere web app: this browser is a trusted device, approved by the nectere CLI](docs/images/web.jpg)
 
-1. **Sign in.** An approval page opens in a new tab; check the code, enter the owner token, and
+1. **Sign in.** An approval page opens in a new tab; check the code, sign in (your login and
+   password, or the owner token), and
    approve.
 2. **Pair this browser.** It generates device keys in the browser and registers the public half.
    The first device on a server is trusted automatically.
@@ -128,8 +129,8 @@ nexus auth login --url http://127.0.0.1:8799
 ```
 
 Sign-in is the OAuth device flow: the CLI prints a one-time code and a link to the server's
-`/device` page. Open the link in a browser, check the code, enter the owner token, and click
-**Approve**. The CLI then
+`/device` page. Open the link in a browser, check the code, sign in (login and password, or the owner
+token), and click **Approve**. The CLI then
 reports that you are signed in.
 
 ![The nexus CLI signing in to a nectere server](docs/images/interop.svg)
@@ -150,7 +151,7 @@ nectere whoami     # show the signed-in identity
 ```
 
 `nectere login` prints a link to the server's `/device` page and a code, then waits while you open
-the link, enter the owner token and click **Approve**.
+the link, sign in and click **Approve**.
 
 ![The nectere CLI signing in to a nectere server](docs/images/login.svg)
 
@@ -159,6 +160,26 @@ The token is saved to `nectere/token.json` in your user config directory (`~/.co
 
 `nectere sessions` exists but returns an error against nectere-server, which has no sessions
 endpoint yet.
+
+## Accounts and invites
+
+Each person on a server has their own account: their own devices, sessions, settings and sign-ins,
+kept in their own file (`accounts/<id>.db` next to the server's database). One account cannot see or
+touch another's.
+
+The owner adds people with invite links. Signed in as the owner, create one:
+
+```sh
+curl -X POST -H "Authorization: Bearer $OWNER_SIGN_IN_TOKEN" http://127.0.0.1:8799/nectere/v1/invites
+```
+
+The link works once, for 7 days. The person opens it, chooses a login and a password (10 characters
+or more), and then signs in on `/device` with them. Five wrong passwords in a row lock a login for 15
+minutes. The owner lists accounts with `GET /nectere/v1/accounts` and removes one (with everything it
+stored) with `DELETE /nectere/v1/accounts/<id>`; anyone sets their own password with
+`PUT /nectere/v1/password`. Passwords are stored as argon2id hashes. Passkeys are planned.
+
+A server from before accounts keeps its data as the owner's account.
 
 ## Devices
 
@@ -256,16 +277,16 @@ The server speaks plain HTTP and has no TLS of its own. To use it from another m
 4. Point clients at that address with `nexus auth login --url <address>` or `NEXUS_URL=<address>`.
 
 Use TLS for anything beyond your own machine: the owner token and sign-in tokens otherwise cross
-the network in the clear. Do not expose it to the public internet yet; it is early software with
-one built-in user. A private network such as Tailscale is the safest setup.
+the network in the clear. Do not expose it to the public internet yet; it is early software. A
+private network such as Tailscale is the safest setup.
 
 CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are not tested.
 
 ## Current limitations
 
 - **No TLS.** See [Reaching the server from other machines](#reaching-the-server-from-other-machines).
-- **One built-in user.** Everyone who signs in is `you@localhost`; the owner token is the only
-  credential. There are no separate accounts yet.
+- **Accounts sign in with a password** (or the owner token, for the owner). Passkeys are planned;
+  inviting people is an API call for now, not yet a button in the web app.
 - **Only `nectere` devices (the web app or the CLI) can approve.** See [Devices](#devices).
 - **The web app's device key is encrypted at rest, not hardware-bound.** A copied browser profile
   or backup gets only ciphertext, but a script running on the app's own page could still use the
