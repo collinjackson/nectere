@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
@@ -343,6 +344,11 @@ class _SessionPageState extends State<SessionPage> {
     );
   }
 
+  void _send() {
+    final text = composer.text.trim();
+    if (text.isNotEmpty) _command({'kind': 'send', 'text': text});
+  }
+
   Widget _controls(BuildContext context) {
     final t = Theme.of(context).textTheme;
     if (!_controllable) {
@@ -356,22 +362,25 @@ class _SessionPageState extends State<SessionPage> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Expanded(
-          child: TextField(
-            controller: composer,
-            minLines: 1,
-            maxLines: 6,
-            decoration: const InputDecoration(hintText: 'Message the agent', border: OutlineInputBorder()),
+          // Enter sends; Shift+Enter starts a new line. Keys that finish an IME composition pass through.
+          child: Focus(
+            onKeyEvent: (node, event) {
+              final enter = event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter;
+              if (!enter || event is KeyUpEvent || HardwareKeyboard.instance.isShiftPressed) return KeyEventResult.ignored;
+              if (composer.value.isComposingRangeValid) return KeyEventResult.ignored;
+              _send();
+              return KeyEventResult.handled;
+            },
+            child: TextField(
+              controller: composer,
+              minLines: 1,
+              maxLines: 6,
+              decoration: const InputDecoration(hintText: 'Message the agent', border: OutlineInputBorder()),
+            ),
           ),
         ),
         const SizedBox(width: 8),
-        IconButton.filled(
-          tooltip: 'Send',
-          icon: const Icon(Icons.send),
-          onPressed: () {
-            final text = composer.text.trim();
-            if (text.isNotEmpty) _command({'kind': 'send', 'text': text});
-          },
-        ),
+        IconButton.filled(tooltip: 'Send', icon: const Icon(Icons.send), onPressed: _send),
         const SizedBox(width: 4),
         IconButton.outlined(tooltip: 'Stop', icon: const Icon(Icons.stop), onPressed: () => _command({'kind': 'stop'})),
       ]),

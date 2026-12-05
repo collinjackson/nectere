@@ -56,10 +56,13 @@ test('drive a session from the web app', async ({ page, baseURL }) => {
   });
 
   await test.step('send a message', async () => {
-    await typeInto(page, 'Message the agent', 'now update the changelog');
-    await page.getByRole('button', { name: 'Send' }).click();
-    await runnerSays('"text":"now update the changelog"');
-    await expect(page.getByText('(fake runner) got your message: now update the changelog')).toBeVisible();
+    // Shift+Enter adds a line; Enter sends.
+    await typeInto(page, 'Message the agent', 'now update');
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type('the changelog');
+    await page.keyboard.press('Enter');
+    await runnerSays('"text":"now update\\nthe changelog"');
+    await expect(page.getByText('(fake runner) got your message: now update\nthe changelog')).toBeVisible();
   });
 
   await test.step('stop the turn', async () => {
