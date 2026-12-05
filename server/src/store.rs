@@ -127,6 +127,12 @@ impl Db {
         tx.commit()
     }
 
+    /// Deletes every thread key copy locked to holder `device` (on revoke).
+    pub fn delete_holder_thread_keys(&self, device: &str) -> rusqlite::Result<()> {
+        self.0.execute("DELETE FROM thread_keys WHERE device = ?1", params![device])?;
+        Ok(())
+    }
+
     /// Writes one document of a collection (the generic store the API areas use).
     #[allow(dead_code)] // for areas/; drop once they use it
     pub fn put_doc(&self, collection: &str, id: &str, doc: &Value) -> rusqlite::Result<()> {

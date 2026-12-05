@@ -544,3 +544,30 @@ pub async fn get_key(
 pub fn has_thread(s: &crate::Store, id: &str) -> bool {
     s.sync.threads.contains_key(id)
 }
+
+/// Every synced thread's id, in id order (for `areas/devices.rs`).
+pub(crate) fn thread_ids(s: &crate::Store) -> Vec<String> {
+    s.sync.threads.keys().cloned().collect()
+}
+
+/// Whether any device holds a copy of thread `id`'s content key at `version`.
+pub(crate) fn holds_version(s: &crate::Store, id: &str, version: i64) -> bool {
+    s.sync.threads.get(id).is_some_and(|t| t.keys.keys().any(|(v, _)| *v == version))
+}
+
+/// The copies locked to holder `dev`, in thread and key version order.
+pub(crate) fn holder_copies(s: &crate::Store, dev: &str) -> Vec<Value> {
+    s.sync
+        .threads
+        .values()
+        .flat_map(|t| t.keys.iter().filter(|((_, d), _)| d == dev).map(|(_, k)| k.clone()))
+        .collect()
+}
+
+/// Deletes every copy locked to holder `dev` (a revoked device gets no copies again).
+pub(crate) fn delete_holder_copies(s: &mut crate::Store, dev: &str) {
+    for t in s.sync.threads.values_mut() {
+        t.keys.retain(|(_, d), _| d != dev);
+    }
+    s.persist("a revoked device's key copies", |db| db.delete_holder_thread_keys(dev));
+}

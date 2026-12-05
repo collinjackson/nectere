@@ -655,18 +655,39 @@ async fn approve_device(
     if approver["state"] != "trusted" {
         return api_error(StatusCode::FORBIDDEN, "approver_not_trusted", "only a trusted device can approve");
     }
+    if approver["kind"].as_str().unwrap_or("device") != "device" {
+        return api_error(StatusCode::FORBIDDEN, "recovery_key_cannot_sign", "a recovery key never signs");
+    }
     let device = &s.devices[di];
-    if device["state"] != "pending" {
+    // A recovery key (passkey, recovery code) is approved with the v2 message. One that is trusted but
+    // whose approver was revoked (after `recoverDevice`) takes a new approval, which replaces the old.
+    let kind = nectere_crypto::e2e::HolderKind::parse(device["kind"].as_str().unwrap_or("device"));
+    let recovery_key = matches!(kind, Some(k) if k != nectere_crypto::e2e::HolderKind::Device);
+    let reapproval = recovery_key && device["state"] == "trusted" && areas::devices::approver_revoked(&s, device);
+    if device["state"] != "pending" && !reapproval {
         return api_error(StatusCode::CONFLICT, "not_pending", "the device is not waiting for approval");
     }
-    let (Some(approver_key), Some(enc), Some(sign)) = (
-        key32(approver["signingKey"].as_str()),
-        key32(device["encryptionKey"].as_str()),
-        key32(device["signingKey"].as_str()),
-    ) else {
+    if recovery_key && req.handover.is_some() {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request", "a recovery key takes no handover");
+    }
+    if recovery_key
+        && s.devices.iter().any(|d| d["id"] != id.as_str() && d["kind"] == device["kind"] && d["state"] == "trusted")
+    {
+        return api_error(StatusCode::CONFLICT, "recovery_key_exists", "you already have a trusted recovery key of this kind");
+    }
+    let (Some(approver_key), Some(enc)) = (key32(approver["signingKey"].as_str()), key32(device["encryptionKey"].as_str())) else {
         return api_error(StatusCode::BAD_REQUEST, "bad_key", "a key is missing or malformed");
     };
-    let Ok(message) = nectere_crypto::e2e::approval_message(&id, &enc, &sign) else {
+    let message = match kind {
+        Some(k) if recovery_key => nectere_crypto::e2e::holder_approval_message(&id, k, &enc),
+        _ => {
+            let Some(sign) = key32(device["signingKey"].as_str()) else {
+                return api_error(StatusCode::BAD_REQUEST, "bad_key", "a key is missing or malformed");
+            };
+            nectere_crypto::e2e::approval_message(&id, &enc, &sign)
+        }
+    };
+    let Ok(message) = message else {
         return api_error(StatusCode::BAD_REQUEST, "bad_device_id", "device id cannot be signed");
     };
     let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD

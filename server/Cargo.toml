@@ -20,6 +20,9 @@ tower-http = { version = "0.6", features = ["fs"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 ring = "=0.17.14"
 dirs = "6"
+# The recovery challenge is HPKE-sealed by the server (same suite and pins as nectere-crypto).
+hpke = { version = "=0.14.1", default-features = false, features = ["alloc", "x25519", "aes"] }
+getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 
 [dev-dependencies]
 nectere-client = { path = "../client" }
