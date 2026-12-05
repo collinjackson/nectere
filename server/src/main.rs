@@ -76,11 +76,17 @@ impl Store {
         }
     }
 
-    /// Remembers a minted token (by hash) in memory and on disk.
+    /// Remembers a minted sign-in token (by hash) in memory and on disk.
     fn add_token(&mut self, token: &str) {
+        self.add_token_as(token, "cli", None);
+    }
+
+    /// Remembers a minted token of a kind (`api`, `cli`), with its listing metadata (`areas::auth`).
+    fn add_token_as(&mut self, token: &str, kind: &str, label: Option<&str>) {
         let hash = store::token_hash(token);
         self.tokens.insert(hash.clone());
         self.persist("a sign-in token", |db| db.add_token_hash(&hash));
+        areas::auth::record_token(self, &hash, token, kind, label);
     }
 
     fn has_token(&self, token: &str) -> bool {
@@ -90,9 +96,39 @@ impl Store {
     /// Forgets a token (logout, revoke) in memory and on disk.
     #[allow(dead_code)] // for areas/; drop once they use it
     fn remove_token(&mut self, token: &str) {
-        let hash = store::token_hash(token);
-        self.tokens.remove(&hash);
-        self.persist("a revoked token", |db| db.delete_token_hash(&hash));
+        self.remove_token_hash(&store::token_hash(token));
+    }
+
+    /// Forgets a token by its hash, with its listing metadata.
+    fn remove_token_hash(&mut self, hash: &str) {
+        self.tokens.remove(hash);
+        self.persist("a revoked token", |db| db.delete_token_hash(hash));
+        areas::auth::forget_token(self, hash);
+    }
+
+    /// A device sign-in still waiting for approval, by user code: when it started. `None` once it
+    /// is approved, denied or expired, or for an unknown code.
+    pub(crate) fn pending_login(&self, user_code: &str) -> Option<std::time::SystemTime> {
+        let p = self.logins.get(self.by_user.get(user_code)?)?;
+        (p.token.is_none() && !p.denied && !p.expired()).then_some(p.created)
+    }
+
+    /// Approves (minting the CLI's token) or denies a waiting device sign-in. A code is decided once.
+    /// Returns false when the code is not waiting (`pending_login`).
+    pub(crate) fn decide_login(&mut self, user_code: &str, approve: bool) -> bool {
+        if self.pending_login(user_code).is_none() {
+            return false;
+        }
+        let Some(device_code) = self.by_user.remove(user_code) else { return false };
+        let token = approve.then(|| uuid::Uuid::new_v4().simple().to_string());
+        if let Some(t) = &token {
+            self.add_token(t);
+        }
+        if let Some(p) = self.logins.get_mut(&device_code) {
+            p.token = token;
+            p.denied = !approve;
+        }
+        true
     }
 
     #[allow(dead_code)] // for areas/; drop once they use it
@@ -119,8 +155,21 @@ impl Store {
     }
 }
 
+/// How long a device sign-in code lives (`expires_in`).
+const LOGIN_TTL: std::time::Duration = std::time::Duration::from_secs(900);
+
 struct Pending {
     token: Option<String>,
+    /// when the sign-in started
+    created: std::time::SystemTime,
+    /// denied from a signed-in app (`POST /v1/auth/device/approve` with `approve: false`)
+    denied: bool,
+}
+
+impl Pending {
+    fn expired(&self) -> bool {
+        self.created.elapsed().map_or(true, |age| age > LOGIN_TTL)
+    }
 }
 
 #[tokio::main]
@@ -271,7 +320,7 @@ async fn create_tenant(State(app): State<App>, Json(body): Json<Value>) -> Respo
         );
     }
     let api_key = format!("nx_{}", uuid::Uuid::new_v4().simple());
-    app.inner.lock().unwrap().add_token(&api_key);
+    app.inner.lock().unwrap().add_token_as(&api_key, "api", Some("Sign-up key"));
     let name = body.get("name").and_then(Value::as_str).unwrap_or("Local");
     let email = body.get("email").and_then(Value::as_str).unwrap_or("you@localhost");
     let resp = json!({
@@ -350,7 +399,7 @@ async fn start_device(State(app): State<App>) -> Json<Value> {
         } else {
             None
         };
-        s.logins.insert(device_code.clone(), Pending { token });
+        s.logins.insert(device_code.clone(), Pending { token, created: std::time::SystemTime::now(), denied: false });
         s.by_user.insert(uc.clone(), device_code.clone());
     }
     Json(json!({
@@ -358,7 +407,7 @@ async fn start_device(State(app): State<App>) -> Json<Value> {
         "user_code": uc,
         "verification_uri": format!("{}/device", app.base),
         "verification_uri_complete": format!("{}/device?code={}", app.base, uc),
-        "expires_in": 900,
+        "expires_in": LOGIN_TTL.as_secs(),
         "interval": 2
     }))
 }
@@ -375,6 +424,10 @@ async fn poll_token(State(app): State<App>, Json(req): Json<TokenReq>) -> Respon
     let s = app.inner.lock().unwrap();
     match s.logins.get(&req.device_code) {
         None => api_error(StatusCode::BAD_REQUEST, "expired_token", "unknown or expired device code"),
+        Some(p) if p.denied => api_error(StatusCode::BAD_REQUEST, "access_denied", "the sign-in was denied"),
+        Some(p) if p.token.is_none() && p.expired() => {
+            api_error(StatusCode::BAD_REQUEST, "expired_token", "unknown or expired device code")
+        }
         Some(p) => match &p.token {
             None => api_error(StatusCode::BAD_REQUEST, "authorization_pending", "authorization pending"),
             Some(tok) => Json(json!({

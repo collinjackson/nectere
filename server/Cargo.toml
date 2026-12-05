@@ -23,6 +23,7 @@ dirs = "6"
 # The recovery challenge is HPKE-sealed by the server (same suite and pins as nectere-crypto).
 hpke = { version = "=0.14.1", default-features = false, features = ["alloc", "x25519", "aes"] }
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+futures-util = { version = "0.3", default-features = false }
 
 [dev-dependencies]
 nectere-client = { path = "../client" }

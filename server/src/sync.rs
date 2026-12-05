@@ -272,7 +272,7 @@ pub async fn list_threads(State(app): State<App>, headers: HeaderMap) -> Respons
         return unauthenticated();
     }
     let s = app.inner.lock().unwrap();
-    let mut threads: Vec<Value> = s.sync.threads.iter().map(|(id, t)| thread_json(id, t)).collect();
+    let mut threads: Vec<Value> = s.sync.threads.keys().filter_map(|id| thread_view(&s, id)).collect();
     threads.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
     Json(json!({ "threads": threads, "nextBefore": null })).into_response()
 }
@@ -283,8 +283,8 @@ pub async fn get_thread(State(app): State<App>, headers: HeaderMap, Path(id): Pa
         return unauthenticated();
     }
     let s = app.inner.lock().unwrap();
-    match s.sync.threads.get(&id) {
-        Some(t) => Json(thread_json(&id, t)).into_response(),
+    match thread_view(&s, &id) {
+        Some(t) => Json(t).into_response(),
         None => api_error(StatusCode::NOT_FOUND, "thread_not_found", "no such thread"),
     }
 }
@@ -306,6 +306,9 @@ pub async fn append_events(
         return api_error(StatusCode::BAD_REQUEST, "invalid_request", "events must hold 1 to 64 events");
     };
     let mut s = app.inner.lock().unwrap();
+    if crate::areas::threads::is_deleted(&s, &id) {
+        return crate::areas::threads::deleted();
+    }
     let stamp = now();
     let thread = s.sync.threads.entry(id.clone()).or_insert_with(|| Thread {
         agent: None,
@@ -439,6 +442,9 @@ pub async fn put_keys(
         return api_error(StatusCode::BAD_REQUEST, "invalid_request", "bad keyVersion");
     };
     let mut s = app.inner.lock().unwrap();
+    if crate::areas::threads::is_deleted(&s, &id) {
+        return crate::areas::threads::deleted();
+    }
     let trusted = |s: &crate::Store, dev: &str| -> Option<Value> {
         s.devices.iter().find(|d| d["id"] == dev && d["state"] == "trusted").cloned()
     };
@@ -570,4 +576,29 @@ pub(crate) fn delete_holder_copies(s: &mut crate::Store, dev: &str) {
         t.keys.retain(|(_, d), _| d != dev);
     }
     s.persist("a revoked device's key copies", |db| db.delete_holder_thread_keys(dev));
+}
+
+/// A synced thread's wire summary, with its privacy from the session-store area (`areas/threads.rs`).
+pub(crate) fn thread_view(s: &crate::Store, id: &str) -> Option<Value> {
+    let mut v = thread_json(id, s.sync.threads.get(id)?);
+    v["private"] = json!(crate::areas::threads::is_private(s, id));
+    Some(v)
+}
+
+/// The highest stored event number of a thread (`None` inside: no event yet); `None` if no such thread.
+pub(crate) fn last_seq(s: &crate::Store, id: &str) -> Option<Option<i64>> {
+    Some(s.sync.threads.get(id)?.events.last().and_then(|e| e["seq"].as_i64()))
+}
+
+/// One stored event of a thread, by number.
+pub(crate) fn event<'a>(s: &'a crate::Store, id: &str, seq: i64) -> Option<&'a Value> {
+    s.sync.threads.get(id)?.events.get(usize::try_from(seq).ok()?)
+}
+
+/// Removes a synced thread with its events and key copies, in memory and on disk. Returns how many
+/// events and key copies it held, or `None` if there was no such thread.
+pub(crate) fn remove_thread(s: &mut crate::Store, id: &str) -> Option<(usize, usize)> {
+    let t = s.sync.threads.remove(id)?;
+    s.persist("a deleted thread", |db| db.delete_thread(id));
+    Some((t.events.len(), t.keys.len()))
 }
