@@ -2,9 +2,9 @@ name: ci
 on:
   push:
     branches: [main]
-    paths: ["crypto/**", "crypto-wasm/**", "client/**", "server/**", "app/**", "tools/build_web.sh", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
+    paths: ["crypto/**", "crypto-wasm/**", "client/**", "server/**", "app/**", "tools/build_web.sh", "conformance/**", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
   pull_request:
-    paths: ["crypto/**", "crypto-wasm/**", "client/**", "server/**", "app/**", "tools/build_web.sh", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
+    paths: ["crypto/**", "crypto-wasm/**", "client/**", "server/**", "app/**", "tools/build_web.sh", "conformance/**", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true

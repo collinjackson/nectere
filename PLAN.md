@@ -33,9 +33,12 @@ Roadmap for nectere. Checked = done and verified.
 - [x] Bearer token required on devices, approve, and modules endpoints
 - [ ] Authenticate the `/device` sign-in approval page (today anyone who can reach the server can
       approve their own sign-in)
-- [ ] Run the `nexus` repo's own two-device acceptance test (`apps/cli/tests/session_sync_e2e.rs`,
-      MIT) against nectere-server in CI, built from source — it pairs by code, then syncs a
-      `nexus claude` session to a second device that decrypts every event. Our sync scoreboard.
+- [x] Schema test: every response checked against the Nexus contract (`conformance/`), plus a
+      scoreboard of implemented operations in the CI job summary
+- [x] `/readyz`, `POST /v1/tenants` (API key), `GET|PUT /v1/orgs/settings`
+- [x] `conformance.yml` runs the `nexus` repo's own two-device acceptance test
+      (`apps/cli/tests/session_sync_e2e.rs`, MIT, built from source) against nectere-server
+- [ ] Pass it: pair by code, sync a `nexus claude` session, a second device decrypts every event
 - [ ] Real accounts (today everyone is `you@localhost`)
 - [ ] Persist state (today in memory)
 - [ ] Revoke a device (`nexus devices revoke`)

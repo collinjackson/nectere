@@ -85,7 +85,7 @@ class Api {
   Future<Device> registerDevice(String name, String encryptionKey, String signingKey) async =>
       Device(await _send('POST', '/v1/devices', {
         'name': name,
-        'kind': 'web',
+        'kind': 'device',
         'encryptionKey': encryptionKey,
         'signingKey': signingKey,
       }));

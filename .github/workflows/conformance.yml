@@ -1,0 +1,83 @@
+name: conformance
+
+# Runs the `nexus` CLI's own two-device acceptance test (apps/cli/tests/session_sync_e2e.rs, MIT)
+# with nectere-server as the gateway. The test is built from source at a pinned commit.
+# It pairs the CLI by code, syncs a `nexus claude` session (with a stand-in `claude`), and checks a
+# second device decrypts every event. Expected to fail until session sync exists: it is a signal,
+# not a merge gate. The job summary shows how far it got and which endpoints were missing.
+
+on:
+  push:
+    branches: [main]
+    paths: ["server/**", "crypto/**", "conformance/**", ".github/workflows/conformance.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conformance-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXUS_COMMIT: 3b00c4010a2ad58994e9699bd9c0856e5827fb8c
+
+jobs:
+  session-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: nexus-xyz/nexus
+          ref: ${{ env.NEXUS_COMMIT }}
+          path: nexus-src
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            nexus-src -> target
+          key: ${{ env.NEXUS_COMMIT }}
+
+      - name: Build nectere-server
+        run: cargo build -p nectere-server
+
+      - name: Build the nexus CLI's acceptance test (its own toolchain, from rust-toolchain.toml)
+        working-directory: nexus-src
+        run: cargo test --locked -p nexus-cli --test session_sync_e2e --no-run
+
+      - name: Run it against nectere-server
+        id: run
+        continue-on-error: true
+        working-directory: nexus-src
+        env:
+          NEXUS_SYNC_E2E_GATEWAY: ${{ github.workspace }}/target/debug/nectere-server
+          # The test requires it to be set; nectere keeps state in memory and ignores it.
+          TEST_DATABASE_URL: postgres://unused@127.0.0.1/unused
+          NECTERE_WEB_DIR: /nonexistent
+        run: |
+          set -o pipefail
+          cargo test --locked -p nexus-cli --test session_sync_e2e -- --ignored --nocapture 2>&1 | tee ../e2e.log
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Session-sync acceptance test (nexus CLI @ ${NEXUS_COMMIT:0:7})"
+            echo
+            if [ "${{ steps.run.outcome }}" = success ]; then echo "**PASSED**"; else echo "**Not passing yet.**"; fi
+            echo
+            echo "Endpoints nectere does not implement yet, as the test called them:"
+            echo '```'
+            grep -oE '^<-- 404 Not Found [A-Z]+ [^ ?]+' e2e.log | sed 's/^<-- 404 Not Found //' | sort | uniq -c || true
+            echo '```'
+            echo "<details><summary>Where it stopped</summary>"
+            echo
+            echo '```'
+            grep -nE "panicked|assert|Error|error:" e2e.log | tail -20 || true
+            echo '```'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"

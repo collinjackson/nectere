@@ -42,6 +42,8 @@ struct Store {
     tokens: HashSet<String>,
     /// registered devices (stored as the wire `Device` objects)
     devices: Vec<Value>,
+    /// organization settings set with `PUT /v1/orgs/settings`
+    org_settings: serde_json::Map<String, Value>,
 }
 
 struct Pending {
@@ -51,7 +53,8 @@ struct Pending {
 #[tokio::main]
 async fn main() {
     let port = std::env::var("PORT").unwrap_or_else(|_| "8799".into());
-    let bind = std::env::var("BIND").unwrap_or_else(|_| "127.0.0.1".into());
+    // `HOST` is what Nexus's own test harness sets; `BIND` is ours.
+    let bind = std::env::var("BIND").or_else(|_| std::env::var("HOST")).unwrap_or_else(|_| "127.0.0.1".into());
     let addr = format!("{bind}:{port}");
     // What the user opens in a browser (may differ from the API host a container reaches us on).
     let base = std::env::var("PUBLIC_URL").unwrap_or_else(|_| format!("http://127.0.0.1:{port}"));
@@ -69,6 +72,9 @@ async fn main() {
         .route("/v1/auth/token", post(poll_token))
         .route("/v1/auth/whoami", get(whoami))
         .route("/v1/modules", get(modules))
+        .route("/readyz", get(readyz))
+        .route("/v1/tenants", post(create_tenant))
+        .route("/v1/orgs/settings", get(get_org_settings).put(put_org_settings))
         .route("/v1/devices", get(list_devices).post(register_device))
         .route("/v1/devices/:id/approve", post(approve_device))
         .route("/device", get(device_page))
@@ -106,6 +112,64 @@ fn user_code() -> String {
     (0..8)
         .map(|_| USER_CODE_ALPHABET[rng.gen_range(0..USER_CODE_ALPHABET.len())] as char)
         .collect()
+}
+
+/// `GET /readyz` — ready to take traffic.
+async fn readyz() -> Json<Value> {
+    Json(json!({ "status": "ready" }))
+}
+
+/// `POST /v1/tenants` — sign up: make the organization and return an API key for it. nectere has one
+/// built-in organization and user, so this only mints a key. Like the `/device` page, it asks for no
+/// credentials (see the README's limitations).
+async fn create_tenant(State(app): State<App>, Json(body): Json<Value>) -> Response {
+    let api_key = format!("nx_{}", uuid::Uuid::new_v4().simple());
+    app.inner.lock().unwrap().tokens.insert(api_key.clone());
+    let name = body.get("name").and_then(Value::as_str).unwrap_or("Local");
+    let email = body.get("email").and_then(Value::as_str).unwrap_or("you@localhost");
+    let resp = json!({
+        "tenant": { "id": "local", "name": name, "kind": "company" },
+        "user": { "id": "local-user", "email": email },
+        "apiKey": api_key,
+    });
+    (StatusCode::CREATED, Json(resp)).into_response()
+}
+
+fn org_settings(s: &Store) -> Value {
+    let mut v = json!({
+        "chatRetentionDays": 90,
+        "defaults": { "chatRetentionDays": 90, "hiddenMobilePlaces": [] },
+    });
+    for (k, val) in &s.org_settings {
+        v[k] = val.clone();
+    }
+    v
+}
+
+/// `GET /v1/orgs/settings`.
+async fn get_org_settings(State(app): State<App>, headers: HeaderMap) -> Response {
+    if !authed(&app, &headers) {
+        return unauthenticated();
+    }
+    Json(org_settings(&app.inner.lock().unwrap())).into_response()
+}
+
+/// `PUT /v1/orgs/settings` — stores the fields it is given (for example `sessionContent`).
+async fn put_org_settings(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !authed(&app, &headers) {
+        return unauthenticated();
+    }
+    let mut s = app.inner.lock().unwrap();
+    if let Value::Object(fields) = body {
+        for (k, v) in fields {
+            if v.is_null() {
+                s.org_settings.remove(&k);
+            } else {
+                s.org_settings.insert(k, v);
+            }
+        }
+    }
+    Json(org_settings(&s)).into_response()
 }
 
 /// `POST /v1/auth/device` — start the device flow.
@@ -151,7 +215,6 @@ async fn poll_token(State(app): State<App>, Json(req): Json<TokenReq>) -> Respon
             Some(tok) => Json(json!({
                 "access_token": tok,
                 "token_type": "Bearer",
-                "expires_at": null,
                 "tenant": { "slug": "local", "id": "local" },
                 "user": { "id": "local-user", "email": "you@localhost" },
                 "role": "owner",
@@ -222,6 +285,10 @@ async fn register_device(State(app): State<App>, headers: HeaderMap, Json(body):
     if !authed(&app, &headers) {
         return unauthenticated();
     }
+    let kind = body.get("kind").and_then(Value::as_str).unwrap_or("device");
+    if !matches!(kind, "device" | "passkey" | "recovery_code") {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request", "kind must be device, passkey or recovery_code");
+    }
     let now = humantime::format_rfc3339_seconds(std::time::SystemTime::now()).to_string();
     let id = format!("dev_{}", uuid::Uuid::new_v4().simple());
     let mut s = app.inner.lock().unwrap();
@@ -229,7 +296,7 @@ async fn register_device(State(app): State<App>, headers: HeaderMap, Json(body):
     let device = json!({
         "id": id,
         "name": body.get("name").and_then(Value::as_str).unwrap_or("device"),
-        "kind": body.get("kind").and_then(Value::as_str).unwrap_or("device"),
+        "kind": kind,
         "encryptionKey": body.get("encryptionKey").cloned().unwrap_or(Value::Null),
         "signingKey": body.get("signingKey").cloned().unwrap_or(Value::Null),
         "state": if first { "trusted" } else { "pending" },
@@ -241,7 +308,7 @@ async fn register_device(State(app): State<App>, headers: HeaderMap, Json(body):
         "handover": Value::Null,
     });
     s.devices.push(device.clone());
-    Json(device).into_response()
+    (StatusCode::CREATED, Json(device)).into_response()
 }
 
 #[derive(Deserialize)]

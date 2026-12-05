@@ -190,7 +190,8 @@ The server is configured through environment variables:
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `8799` | Port to listen on. |
-| `BIND` | `127.0.0.1` | Address to listen on. |
+| `BIND` (or `HOST`) | `127.0.0.1` | Address to listen on. |
+| `NECTERE_WEB_DIR` | `web/` next to the binary, else `app/build/web` | Folder with the built web app. |
 | `PUBLIC_URL` | `http://127.0.0.1:<PORT>` | Base URL of the approval link shown to the person signing in. Set it to the address their browser uses to reach the server. |
 | `NECTERE_AUTO_APPROVE` | off | Development and testing only. Set to `1`, `true` or `yes` to approve every sign-in instantly, with no approval page. Never turn it on for a server anyone else can reach. |
 
@@ -222,7 +223,8 @@ CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are
 - **No TLS.** See [Reaching the server from other machines](#reaching-the-server-from-other-machines).
 - **No accounts.** Everyone signs in as the same built-in user (`you@localhost`). The API needs a
   token from a sign-in, but the `/device` page that approves sign-ins asks for no credentials, so
-  anyone who can reach the server can approve a sign-in for themselves.
+  anyone who can reach the server can approve a sign-in for themselves. The same goes for
+  `POST /v1/tenants`, which hands out an API key.
 - **Only `nectere` devices (the web app or the CLI) can approve.** See [Devices](#devices).
 - **The web app keeps its device key in local storage**, readable by any script on the server's
   origin. A non-extractable key is planned.
@@ -232,7 +234,8 @@ CI tests the `nexus` CLI against a server on `127.0.0.1` only; remote setups are
   - product modules (`nexus status` shows none)
   - a phone app
 
-[PLAN.md](PLAN.md) has the roadmap.
+[PLAN.md](PLAN.md) has the roadmap. [conformance/](conformance/README.md) explains how CI measures
+progress against the Nexus API contract and the `nexus` CLI's own acceptance test.
 
 ## Contributing
 
