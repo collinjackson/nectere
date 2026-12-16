@@ -38,7 +38,7 @@ use axum::{
         sse::{Event, Sse},
         IntoResponse, Response,
     },
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use nectere_crypto::e2e;
@@ -53,6 +53,11 @@ const PRESENCE: &str = "computers.presence";
 const REQUESTS: &str = "computers.requests";
 const PAIRINGS: &str = "computers.pairing_requests";
 const DECISIONS: &str = "computers.pairing_decisions";
+/// Device heartbeats (`PUT /v1/devices/{id}/presence`): device id -> `{ lastSeenAt }`, our clock.
+const DEVICE_PRESENCE: &str = "devices.presence";
+/// A device heartbeat's `issuedAt` counts this long; its time is written at most this often.
+const BEAT_TTL_MS: i64 = 60_000;
+const BEAT_WRITE_MS: i64 = 15_000;
 
 /// Presence lasts at most 45 seconds; a request's admission at most 60.
 const PRESENCE_TTL_MS: i64 = 45_000;
@@ -87,7 +92,10 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/v1/computers", get(list_computers))
         .route("/v1/computers/stream", get(stream))
+        .route("/v1/computers/:id", delete(remove_computer))
         .route("/v1/computers/:id/presence", put(publish_presence))
+        .route("/v1/devices/presence", get(device_presence))
+        .route("/v1/devices/:id/presence", put(device_heartbeat))
         .route("/v1/computers/:id/requests", post(submit_request))
         .route("/v1/computers/:id/requests/inbox", get(inbox))
         .route("/v1/computers/:id/requests/:request", get(get_request))
@@ -533,6 +541,112 @@ async fn list_computers(State(app): State<App>, headers: HeaderMap) -> Response 
     computers.sort_by_key(|p| std::cmp::Reverse(int(&p["issuedAt"])));
     computers.truncate(LIST_COMPUTERS);
     Json(json!({ "computers": computers, "serverTime": now })).into_response()
+}
+
+/// `DELETE /v1/computers/{computerId}` — takes an offline computer off the list, with its
+/// requests. Its device stays trusted; its next presence lists it again.
+async fn remove_computer(State(app): State<App>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    let Some(acct) = account(&app, &headers) else {
+        return unauthenticated();
+    };
+    let now = now_ms();
+    let mut s = acct.lock().unwrap();
+    let Some(presence) = s.doc_get(PRESENCE, &id).cloned() else {
+        return missing("computer_not_found", "no such computer on your list");
+    };
+    if presence["runnerDeviceId"].as_str().and_then(|d| device(&s, d)).is_none_or(is_revoked) {
+        return missing("computer_not_found", "no such computer on your list");
+    }
+    if int(&presence["expiresAt"]) > now {
+        return conflict("computer_online", "the computer is online: quit Nexus on it first, or revoke its device");
+    }
+    let requests: Vec<String> = s
+        .doc_list(REQUESTS)
+        .into_iter()
+        .filter(|d| d["envelope"]["computerId"] == id.as_str())
+        .filter_map(|d| d["envelope"]["id"].as_str().map(str::to_string))
+        .collect();
+    for r in requests {
+        s.doc_delete(REQUESTS, &r);
+    }
+    s.doc_delete(PRESENCE, &id);
+    drop(s);
+    changed();
+    StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Beat {
+    version: u8,
+    scope: Scope,
+    device_id: String,
+    issued_at: i64,
+    signature: String,
+}
+
+/// `PUT /v1/devices/{id}/presence` — a device (a phone with its app open) says it is here, signed
+/// by its own key over `nexus-device-presence-v1` and the scope, device id and `issuedAt`.
+async fn device_heartbeat(State(app): State<App>, Path(id): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
+    let Some(acct) = account(&app, &headers) else {
+        return unauthenticated();
+    };
+    let b: Beat = match parse(&body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    if b.version != 1 || b.device_id != id || b64(&b.signature).is_none_or(|sig| sig.len() != 64) {
+        return bad("invalid_request", "a malformed heartbeat, a deviceId that is not the path's, or a signature that is not 64 bytes");
+    }
+    if check_scope(&app, &headers, &b.scope).is_err() {
+        return forbidden("device_scope_mismatch", "the signed scope is not this Gateway, organization and person");
+    }
+    let now = now_ms();
+    let mut s = acct.lock().unwrap();
+    let Some(d) = device(&s, &id) else {
+        return missing("device_not_found", "no such device");
+    };
+    let message = frame("nexus-device-presence-v1", &b.scope, &[&b.device_id, &b.issued_at.to_string()]);
+    if !signed_by(d, &message, &b.signature) {
+        return forbidden("invalid_signature", "the signature does not verify with the device's signing key");
+    }
+    if !is_trusted(d) {
+        return conflict("device_not_trusted", "the device is not trusted");
+    }
+    if b.issued_at > now + CLOCK_SKEW_MS || b.issued_at + BEAT_TTL_MS <= now {
+        return conflict("device_presence_stale", "issuedAt is stale or ahead of this Gateway's clock");
+    }
+    let kept = s.doc_get(DEVICE_PRESENCE, &id).map(|p| int(&p["lastSeenAt"]));
+    let seen = match kept {
+        Some(t) if now - t < BEAT_WRITE_MS => t,
+        _ => {
+            s.doc_put(DEVICE_PRESENCE, &id, json!({ "lastSeenAt": now }));
+            now
+        }
+    };
+    Json(json!({ "deviceId": id, "lastSeenAt": seen, "serverTime": now })).into_response()
+}
+
+/// `GET /v1/devices/presence` — each device's last heartbeat, latest first; revoked devices and
+/// devices that never sent one are left out.
+async fn device_presence(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(acct) = account(&app, &headers) else {
+        return unauthenticated();
+    };
+    let now = now_ms();
+    let s = acct.lock().unwrap();
+    let mut devices: Vec<Value> = s
+        .docs
+        .get(DEVICE_PRESENCE)
+        .map(|c| {
+            c.iter()
+                .filter(|(id, _)| device(&s, id).is_some_and(|d| !is_revoked(d)))
+                .map(|(id, p)| json!({ "deviceId": id, "lastSeenAt": int(&p["lastSeenAt"]) }))
+                .collect()
+        })
+        .unwrap_or_default();
+    devices.sort_by_key(|d| std::cmp::Reverse(int(&d["lastSeenAt"])));
+    Json(json!({ "devices": devices, "serverTime": now })).into_response()
 }
 
 /// `PUT /v1/computers/{computerId}/presence` — a runner says it is online (or not), signed by its

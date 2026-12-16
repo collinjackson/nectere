@@ -422,3 +422,82 @@ fn the_stream_needs_a_token_and_is_bounded() {
     let body: Value = ninth.json().unwrap();
     assert_eq!(body["error"]["code"], "control_events_per_person");
 }
+
+/// A presence that lapses after `ttl` milliseconds.
+fn presence_ttl(c: &Checker, runner: (&str, &DeviceKey), generation: i64, ttl: i64) -> Value {
+    let mut p = presence(c, runner, generation, &["start"]);
+    let now = p["issuedAt"].as_i64().unwrap();
+    let s = scope(c);
+    let m = frame(
+        "nexus-computer-presence-v1",
+        &s,
+        &[COMPUTER.into(), runner.0.into(), "Ada’s laptop".into(), generation.to_string(), now.to_string(), (now + ttl).to_string(), "true".into(), "start".into()],
+    );
+    p["expiresAt"] = json!(now + ttl);
+    p["signature"] = json!(sign(runner.1, &m));
+    p
+}
+
+fn beat(c: &Checker, device: (&str, &DeviceKey), issued_at: i64) -> Value {
+    let s = scope(c);
+    let m = frame("nexus-device-presence-v1", &s, &[device.0.into(), issued_at.to_string()]);
+    let sig = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(device.1.sign(&m));
+    json!({ "version": 1, "scope": s, "deviceId": device.0, "issuedAt": issued_at, "signature": sig })
+}
+
+#[test]
+fn removing_a_computer_and_device_presence() {
+    let (_srv, mut c) = common::start(18832);
+    let (runner, runner_key) = common::device(&mut c, "laptop");
+    let (phone, phone_key) = common::device(&mut c, "phone");
+    common::approve(&mut c, (&runner, &runner_key), &phone, &phone_key);
+    let (stranger, stranger_key) = common::device(&mut c, "stranger"); // stays pending
+
+    // Removing a computer: unknown 404, online 409, offline 204 and gone from the list.
+    let dt = "/v1/computers/{computerId}";
+    let dp = format!("/v1/computers/{COMPUTER}");
+    assert_eq!(c.call("delete", dt, &dp, None).0, 404);
+    let pp = format!("/v1/computers/{COMPUTER}/presence");
+    assert_eq!(c.call("put", "/v1/computers/{computerId}/presence", &pp, Some(presence_ttl(&c, (&runner, &runner_key), 1, 1_000))).0, 200);
+    let (st, body) = c.call("delete", dt, &dp, None);
+    assert_eq!((st, body["error"]["code"].as_str()), (409, Some("computer_online")));
+    std::thread::sleep(Duration::from_millis(1_200));
+    assert_eq!(c.call("delete", dt, &dp, None).0, 204);
+    let (_, list) = c.call("get", "/v1/computers", "/v1/computers", None);
+    assert_eq!(list["computers"], json!([]));
+    assert_eq!(c.call("delete", dt, &dp, None).0, 404);
+
+    // Device presence: a signed heartbeat, kept by our clock, listed latest first.
+    let (st, empty) = c.call("get", "/v1/devices/presence", "/v1/devices/presence", None);
+    assert_eq!((st, empty["devices"].clone()), (200, json!([])));
+    let pt = "/v1/devices/{id}/presence";
+    let pp = format!("/v1/devices/{phone}/presence");
+    let (st, kept) = c.call("put", pt, &pp, Some(beat(&c, (&phone, &phone_key), now_ms())));
+    assert_eq!((st, kept["deviceId"].as_str()), (200, Some(phone.as_str())));
+    let first = kept["lastSeenAt"].as_i64().unwrap();
+    let (_, again) = c.call("put", pt, &pp, Some(beat(&c, (&phone, &phone_key), now_ms())));
+    assert_eq!(again["lastSeenAt"].as_i64(), Some(first), "a heartbeat within 15 s answers the time kept");
+    let (_, list) = c.call("get", "/v1/devices/presence", "/v1/devices/presence", None);
+    assert_eq!(list["devices"][0]["deviceId"], phone.as_str());
+    assert!(list["serverTime"].as_i64().unwrap() >= first);
+
+    // Refusals.
+    let signed_at = now_ms();
+    let mut forged = beat(&c, (&phone, &phone_key), signed_at);
+    forged["issuedAt"] = json!(signed_at - 1);
+    assert_eq!(c.call("put", pt, &pp, Some(forged)).0, 403, "the signature must verify");
+    let (st, body) = c.call("put", pt, &pp, Some(beat(&c, (&phone, &phone_key), now_ms() - 120_000)));
+    assert_eq!((st, body["error"]["code"].as_str()), (409, Some("device_presence_stale")));
+    let (st, body) = c.call("put", pt, &pp, Some(beat(&c, (&phone, &phone_key), now_ms() + 60_000)));
+    assert_eq!((st, body["error"]["code"].as_str()), (409, Some("device_presence_stale")));
+    let sp = format!("/v1/devices/{stranger}/presence");
+    let (st, body) = c.call("put", pt, &sp, Some(beat(&c, (&stranger, &stranger_key), now_ms())));
+    assert_eq!((st, body["error"]["code"].as_str()), (409, Some("device_not_trusted")));
+    assert_eq!(c.call("put", pt, &pp, Some(beat(&c, (&runner, &runner_key), now_ms()))).0, 400, "deviceId must be the path's");
+    let mut wrong = beat(&c, (&phone, &phone_key), now_ms());
+    wrong["scope"]["tenantId"] = json!("another-org");
+    let (st, body) = c.call("put", pt, &pp, Some(wrong));
+    assert_eq!((st, body["error"]["code"].as_str()), (403, Some("device_scope_mismatch")));
+    let ghost = "dev_nobody";
+    assert_eq!(c.call("put", pt, &format!("/v1/devices/{ghost}/presence"), Some(beat(&c, (ghost, &phone_key), now_ms()))).0, 404);
+}
