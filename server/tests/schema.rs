@@ -77,6 +77,8 @@ fn responses_match_the_nexus_contract() {
     let (_, da_) = c.call("post", "/v1/devices", "/v1/devices", Some(register(&a, "first")));
     let (_, db_) = c.call("post", "/v1/devices", "/v1/devices", Some(register(&b, "second")));
     c.call("get", "/v1/devices", "/v1/devices", None);
+    // Device link v1: no link host is connected yet.
+    c.call("get", "/v1/computers/connected", "/v1/computers/connected", None);
     let (a_id, b_id) = (da_["id"].as_str().unwrap_or_default().to_string(), db_["id"].as_str().unwrap_or_default().to_string());
     let bad = B64.encode([0u8; 64]);
     c.call(

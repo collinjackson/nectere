@@ -11,6 +11,7 @@ pub mod threads;
 pub mod control;
 pub mod computers;
 pub mod agents;
+pub mod link;
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -20,4 +21,5 @@ pub fn routes() -> Router<App> {
         .merge(control::routes())
         .merge(computers::routes())
         .merge(agents::routes())
+        .merge(link::routes())
 }
