@@ -66,6 +66,34 @@ fn delete_privacy_follow_and_ratings() {
     let (status, _) = c.call("put", "/v1/threads/{threadId}/private", &format!("{unknown}/private"), Some(json!({ "private": true })));
     assert_eq!(status, 404);
 
+    // Archive: one flag; lists leave archived threads out unless asked.
+    let (status, th) = c.call("put", "/v1/threads/{threadId}/archived", &format!("{tp}/archived"), Some(json!({ "archived": true })));
+    assert_eq!((status, th["archived"].as_bool()), (200, Some(true)));
+    let (status, _) = c.call("put", "/v1/threads/{threadId}/archived", &format!("{tp}/archived"), Some(json!({ "archived": true })));
+    assert_eq!(status, 200, "a repeat changes nothing");
+    let (_, got) = c.call("get", "/v1/threads/{threadId}", &tp, None);
+    assert_eq!(got["archived"], true);
+    let listed = |c: &mut Checker, q: &str| {
+        let (_, list) = c.call("get", "/v1/threads", &format!("/v1/threads{q}"), None);
+        list["threads"].as_array().unwrap().iter().any(|x| x["threadId"] == t.id.as_str())
+    };
+    assert!(!listed(&mut c, ""));
+    assert!(!listed(&mut c, "?archived=exclude"));
+    assert!(listed(&mut c, "?archived=include"));
+    assert!(listed(&mut c, "?archived=only"));
+    let (status, _) = c.call("get", "/v1/threads", "/v1/threads?archived=maybe", None);
+    assert_eq!(status, 400);
+    let (_, th) = c.call("put", "/v1/threads/{threadId}/archived", &format!("{tp}/archived"), Some(json!({ "archived": false })));
+    assert_eq!(th["archived"], false);
+    assert!(listed(&mut c, ""));
+    assert!(!listed(&mut c, "?archived=only"));
+    for bad in [json!({}), json!({ "archived": 1 }), json!({ "archived": true, "x": 1 })] {
+        let (status, _) = c.call("put", "/v1/threads/{threadId}/archived", &format!("{tp}/archived"), Some(bad));
+        assert_eq!(status, 400);
+    }
+    let (status, _) = c.call("put", "/v1/threads/{threadId}/archived", &format!("{unknown}/archived"), Some(json!({ "archived": true })));
+    assert_eq!(status, 404);
+
     // Following: every thread here is the caller's own.
     for m in ["put", "delete"] {
         let (status, body) = c.call(m, "/v1/threads/{threadId}/follow", &format!("{tp}/follow"), None);

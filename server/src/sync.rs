@@ -258,6 +258,48 @@ pub async fn end_session(
     })
 }
 
+/// `POST /v1/agents/sessions/{id}/pull-requests` — `{"url"}`, a GitHub pull request the agent
+/// opened in this session. The first report of a pull request wins; a repeat answers `recorded: false`.
+pub async fn session_pull_request(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, body: Option<Json<Value>>) -> Response {
+    let Some(acct) = account(&app, &headers) else {
+        return unauthenticated();
+    };
+    let url = body.as_ref().and_then(|Json(b)| b["url"].as_str()).unwrap_or_default().to_string();
+    let Some((repo, number)) = pull_request_url(&url) else {
+        return api_error(StatusCode::BAD_REQUEST, "invalid_request", "url is https://github.com/<owner>/<name>/pull/<number>");
+    };
+    let mut s = acct.lock().unwrap();
+    if !s.sync.sessions.iter().any(|x| x["id"] == id.as_str()) {
+        return api_error(StatusCode::NOT_FOUND, "not_found", "no such session");
+    }
+    // Kept apart from the session record: `agents.pull_requests`, `{session}/{owner/name}#{number}`.
+    let key = format!("{id}/{repo}#{number}");
+    let (day, recorded) = match s.doc_get("agents.pull_requests", &key) {
+        Some(kept) => (kept["day"].clone(), false),
+        None => {
+            let day = json!(humantime::format_rfc3339_seconds(std::time::SystemTime::now()).to_string()[..10].to_string());
+            s.doc_put("agents.pull_requests", &key, json!({ "day": day }));
+            (day, true)
+        }
+    };
+    Json(json!({ "repo": repo, "number": number, "day": day, "recorded": recorded })).into_response()
+}
+
+/// `owner/name` (lower case) and the number of `https://github.com/<owner>/<name>/pull/<number>`.
+fn pull_request_url(url: &str) -> Option<(String, u64)> {
+    if url.len() > 512 {
+        return None;
+    }
+    let rest = url.strip_prefix("https://github.com/")?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    let [owner, name, "pull", number] = parts.as_slice() else {
+        return None;
+    };
+    let ok = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+    let number: u64 = number.parse().ok().filter(|n| *n >= 1)?;
+    (ok(owner) && ok(name)).then(|| (format!("{owner}/{name}").to_lowercase(), number))
+}
+
 /// `POST /v1/agents/sessions/{id}/usage` — accepted and dropped: nectere does not bill.
 pub async fn session_usage(State(app): State<App>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     if !authed(&app, &headers) {
@@ -284,6 +326,7 @@ fn thread_json(id: &str, t: &Thread, person: &str) -> Value {
         "lastSeq": t.events.last().map(|e| e["seq"].clone()).unwrap_or(Value::Null),
         "keyVersion": key_version,
         "private": false,
+        "archived": false,
         "followers": [],
         "lastEventAt": t.last_event_at,
         "createdAt": t.created_at,
@@ -291,13 +334,29 @@ fn thread_json(id: &str, t: &Thread, person: &str) -> Value {
     })
 }
 
-/// `GET /v1/threads` — newest activity first.
-pub async fn list_threads(State(app): State<App>, headers: HeaderMap) -> Response {
+/// `GET /v1/threads` — newest activity first. `archived` is `exclude` (the default), `include` or `only`.
+pub async fn list_threads(
+    State(app): State<App>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
     let Some(acct) = account(&app, &headers) else {
         return unauthenticated();
     };
+    let keep = match q.get("archived").map(String::as_str) {
+        None | Some("exclude") => |a: bool| !a,
+        Some("include") => |_: bool| true,
+        Some("only") => |a: bool| a,
+        Some(_) => return api_error(StatusCode::BAD_REQUEST, "invalid_request", "archived is exclude, include or only"),
+    };
     let s = acct.lock().unwrap();
-    let mut threads: Vec<Value> = s.sync.threads.keys().filter_map(|id| thread_view(&s, id)).collect();
+    let mut threads: Vec<Value> = s
+        .sync
+        .threads
+        .keys()
+        .filter_map(|id| thread_view(&s, id))
+        .filter(|t| keep(t["archived"] == true))
+        .collect();
     threads.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
     Json(json!({ "threads": threads, "nextBefore": null })).into_response()
 }
@@ -620,6 +679,7 @@ pub(crate) fn delete_holder_copies(s: &mut crate::Store, dev: &str) {
 pub(crate) fn thread_view(s: &crate::Store, id: &str) -> Option<Value> {
     let mut v = thread_json(id, s.sync.threads.get(id)?, s.person());
     v["private"] = json!(crate::areas::threads::is_private(s, id));
+    v["archived"] = json!(crate::areas::threads::is_archived(s, id));
     Some(v)
 }
 

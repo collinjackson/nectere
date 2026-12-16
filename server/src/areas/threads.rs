@@ -6,6 +6,8 @@
 //! - `DELETE /v1/threads/{threadId}`: removes the events and key copies and leaves a tombstone, so
 //!   the id takes no event and no key again (`sync.rs` answers 410 `thread_deleted`).
 //! - `PUT /v1/threads/{threadId}/private`: stored in `threads.private`, shown on `SyncedThread`.
+//! - `PUT /v1/threads/{threadId}/archived`: stored in `threads.archived`, shown on `SyncedThread`;
+//!   `GET /v1/threads` leaves archived threads out unless `archived=include` or `only` asks.
 //! - `PUT`/`DELETE /v1/threads/{threadId}/follow`: 409 `own_thread` (one person).
 //! - answer ratings: stored in `threads.ratings`; the organization (`kind: company`) is the audience,
 //!   and its owner (the same person) reads them with `org-answer-ratings`.
@@ -35,6 +37,8 @@ use tokio::sync::broadcast;
 const DELETED: &str = "threads.deleted";
 /// Threads kept from teammates: id -> `{ private: true }`.
 const PRIVATE: &str = "threads.private";
+/// Archived threads: id -> `{ archived: true }`.
+const ARCHIVED: &str = "threads.archived";
 /// Answer ratings: `{threadId}/{answerSeq:016}` -> the rating with its audience.
 const RATINGS: &str = "threads.ratings";
 /// The organization is a company (`GET /v1/tenants/me`), so a rating is shared with its admins.
@@ -53,6 +57,7 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/v1/threads/:id", delete(delete_thread))
         .route("/v1/threads/:id/private", put(set_private))
+        .route("/v1/threads/:id/archived", put(set_archived))
         .route("/v1/threads/:id/follow", put(follow).delete(follow))
         .route("/v1/threads/:id/answer-ratings", get(list_ratings))
         .route("/v1/threads/:id/answer-ratings/:seq", put(set_rating))
@@ -74,6 +79,11 @@ pub(crate) fn deleted() -> Response {
 /// Whether the thread's person keeps it from teammates.
 pub(crate) fn is_private(s: &Store, id: &str) -> bool {
     s.doc_get(PRIVATE, id).is_some()
+}
+
+/// Whether the thread's person archived it.
+pub(crate) fn is_archived(s: &Store, id: &str) -> bool {
+    s.doc_get(ARCHIVED, id).is_some()
 }
 
 fn not_found() -> Response {
@@ -124,6 +134,9 @@ async fn delete_thread(State(app): State<App>, headers: HeaderMap, Path(id): Pat
     if is_private(&s, &id) {
         s.doc_delete(PRIVATE, &id);
     }
+    if is_archived(&s, &id) {
+        s.doc_delete(ARCHIVED, &id);
+    }
     let prefix = format!("{id}/");
     let ratings: Vec<String> = s
         .doc_list(RATINGS)
@@ -156,6 +169,33 @@ async fn set_private(State(app): State<App>, headers: HeaderMap, Path(id): Path<
         s.doc_put(PRIVATE, &id, json!({ "private": true }));
     } else if !flag && is_private(&s, &id) {
         s.doc_delete(PRIVATE, &id);
+    }
+    match sync::thread_view(&s, &id) {
+        Some(t) => Json(t).into_response(),
+        None => not_found(),
+    }
+}
+
+/// `PUT /v1/threads/{threadId}/archived` — `{"archived": true|false}`; a repeat changes nothing.
+async fn set_archived(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, body: Option<Json<Value>>) -> Response {
+    let Some(acct) = account(&app, &headers) else {
+        return unauthenticated();
+    };
+    let flag = match body.map(|Json(b)| b) {
+        Some(Value::Object(o)) if o.len() == 1 => o.get("archived").and_then(Value::as_bool),
+        _ => None,
+    };
+    let Some(flag) = flag else {
+        return bad_request("the body is {\"archived\": true|false}");
+    };
+    let mut s = acct.lock().unwrap();
+    if let Err(r) = live_thread(&s, &id, true) {
+        return r;
+    }
+    if flag && !is_archived(&s, &id) {
+        s.doc_put(ARCHIVED, &id, json!({ "archived": true }));
+    } else if !flag && is_archived(&s, &id) {
+        s.doc_delete(ARCHIVED, &id);
     }
     match sync::thread_view(&s, &id) {
         Some(t) => Json(t).into_response(),
