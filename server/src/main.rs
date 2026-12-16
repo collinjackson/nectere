@@ -271,6 +271,7 @@ async fn main() {
         .route("/v1/agents/sessions/:id/heartbeat", post(sync::heartbeat))
         .route("/v1/agents/sessions/:id/end", post(sync::end_session))
         .route("/v1/agents/sessions/:id/usage", post(sync::session_usage))
+        .route("/v1/agents/sessions/:id/pull-requests", post(sync::session_pull_request))
         .route("/v1/threads", get(sync::list_threads))
         .route("/v1/threads/:id", get(sync::get_thread))
         .route("/v1/threads/:id/events", get(sync::read_events).post(sync::append_events))

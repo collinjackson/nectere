@@ -494,3 +494,21 @@ fn agent_profiles() {
     assert_eq!(s, 404);
     common::assert_conforms(&c);
 }
+
+#[test]
+fn session_pull_requests() {
+    let (_srv, mut c) = common::start(18865);
+    let (_, sess) = c.call("post", "/v1/agents/sessions", "/v1/agents/sessions", Some(json!({ "agent": "codex" })));
+    let id = sess["id"].as_str().unwrap().to_string();
+    let t = "/v1/agents/sessions/{id}/pull-requests";
+    let p = format!("/v1/agents/sessions/{id}/pull-requests");
+    let (st, first) = c.call("post", t, &p, Some(json!({ "url": "https://github.com/Acme/Web/pull/7" })));
+    assert_eq!(st, 200);
+    assert_eq!((first["repo"].as_str(), first["number"].as_i64(), first["recorded"].as_bool()), (Some("acme/web"), Some(7), Some(true)));
+    let (_, again) = c.call("post", t, &p, Some(json!({ "url": "https://github.com/acme/web/pull/7" })));
+    assert_eq!((again["recorded"].as_bool(), again["day"].clone()), (Some(false), first["day"].clone()), "the first report wins");
+    for bad in ["https://github.com/acme/web/issues/7", "https://gitlab.com/acme/web/pull/7", "https://github.com/acme/web/pull/0", "nope"] {
+        assert_eq!(c.call("post", t, &p, Some(json!({ "url": bad }))).0, 400, "{bad}");
+    }
+    assert_eq!(c.call("post", t, "/v1/agents/sessions/sess_nope/pull-requests", Some(json!({ "url": "https://github.com/acme/web/pull/7" }))).0, 404);
+}
