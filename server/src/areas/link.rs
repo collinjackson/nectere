@@ -118,7 +118,6 @@ fn next_generation() -> u64 {
 }
 
 /// Whether `computer` of `account` has a link host connected now.
-#[allow(dead_code)]
 pub(crate) fn is_connected(account: &str, computer: &str) -> bool {
     board().lock().unwrap().get(&(account.to_string(), computer.to_string())).is_some_and(|c| c.host.is_some())
 }

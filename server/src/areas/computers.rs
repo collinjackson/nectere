@@ -474,8 +474,12 @@ fn prune(s: &mut Store, now: i64) {
     for id in stale(s, REQUESTS, &|d| int(&d["envelope"]["expiresAt"]), RETAIN_MS) {
         gone.push((REQUESTS, id));
     }
+    // A computer whose link host is connected keeps its row: with the device link, a computer
+    // publishes presence only when something changes, so its last presence can be old.
     for id in stale(s, PRESENCE, &|d| int(&d["expiresAt"]), RETAIN_MS) {
-        gone.push((PRESENCE, id));
+        if !crate::areas::link::is_connected(&s.account.id, &id) {
+            gone.push((PRESENCE, id));
+        }
     }
     for id in stale(s, PAIRINGS, &|d| int(&d["envelope"]["expiresAt"]), PAIRING_GRACE_MS) {
         gone.push((PAIRINGS, id));
