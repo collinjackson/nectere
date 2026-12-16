@@ -10,7 +10,12 @@
   ],
   "notApplicable": {
     "GET /v1/desktop/download-access": "Authorizes Nexus employees to download Nexus's internal desktop builds from Nexus's own servers.",
-    "POST /v1/auth/authorize": "Issues a PKCE code for the Nexus iPhone app, delivered only to that app's fixed redirect URIs (nexus.inc/app/device/authorize/done, xyz.nexus.app:/auth) through Nexus UI's server; nectere's apps sign in with the device flow."
+    "POST /v1/auth/authorize": "Issues a PKCE code for the Nexus iPhone app, delivered only to that app's fixed redirect URIs (nexus.inc/app/device/authorize/done, xyz.nexus.app:/auth) through Nexus UI's server; nectere's apps sign in with the device flow.",
+    "POST /v1/agents/sessions/{id}/token": "Mints a token that reaches only Gateway's agent gateway (model calls through Nexus, x-nexus-session). nectere runs no agent gateway: agents use the person's own subscription and call their vendor directly.",
+    "POST /v1/agents/tools-token": "A token for Nexus's own assistant, its built-in MCP server and its cloud machines' CLI, none of which nectere runs.",
+    "GET /v1/computers/default": "Gateway's local sessions: a cloud session starts a child on your default computer and Gateway queues its inputs in plaintext. nectere keeps no plaintext and runs no cloud sessions; a phone starts sessions on a computer over sealed computer requests, and messages wait for a sleeping computer as sealed v2 Code commands.",
+    "PUT /v1/computers/default": "As GET /v1/computers/default.",
+    "GET /v1/computers/{computerId}/sessions": "The plaintext input queue of Gateway's local sessions (see GET /v1/computers/default)."
   },
   "aboutNotApplicable": "Operations in a core area that cannot apply to a self-hosted server. They leave the core count; each needs a reason a reader can check."
 }
