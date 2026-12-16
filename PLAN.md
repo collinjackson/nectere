@@ -86,7 +86,7 @@ Roadmap for nectere. Checked = done and verified.
 - [x] Sessions-first web app: list beside the open session on wide screens, "Needs you" for sessions
       waiting on an approval, titles from the sealed envelope, tool calls collapsed to one line;
       devices, passkeys and people in Settings
-- [ ] Waiting messages (v2) for a computer that is asleep
+- [x] Waiting messages (v2) for a computer that is asleep: the web app seals a waiting Code command when the computer's lease has run out (Nexus's own local-session queue keeps inputs in plaintext, so nectere does not offer it)
 - [x] Try with a real `nexus claude` session on a laptop (driven from the hosted web app)
 - [ ] Several sessions at once
 - [x] Start a session from the web app (through `nexus devices serve` on the computer). The server
