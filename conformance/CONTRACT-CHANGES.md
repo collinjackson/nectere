@@ -5,6 +5,25 @@ The history of the Nexus API contract, which Nexus serves at <https://api.nexus.
 daily. Core areas (`scope.json`) are listed in full; other areas are counted. An operation is
 "changed" when its own text changed; a change to a shared schema is listed once under the schemas.
 
+## 2026-12-16
+
+- Source: <https://api.nexus.inc/v1/openapi.json>
+- sha256: `2eea0e47670a33b9f8e3f5fe9ec1b02245e021d9176ce98262eaf7742ff11bcf`
+- `info.version`: 0.45.0 → 0.45.0
+- Operations: 815 → 820
+
+### Added: 5
+
+- Other areas: Orgs 4, Connectors 1
+
+### Changed: 12
+
+- Other areas: Bots 7, Orgs 2, Analytics 1, Cloud machines 1, Cloud sessions 1
+
+### Changed shared schemas: 8
+
+- Others: 8
+
 ## 2026-12-15
 
 - Source: <https://api.nexus.inc/v1/openapi.json>

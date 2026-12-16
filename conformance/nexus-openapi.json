@@ -5298,7 +5298,7 @@
           "Nexus Gateway › Cloud machines"
         ],
         "operationId": "reportCloudMachineActivity",
-        "summary": "A cloud machine's heartbeat, sent by its host (`nexus-host`) every minute with the machine's own Nexus token (the one in `~/.nexus/host/credentials`): whether its agent works, since when it is idle, the person's last interaction and the kernel's out-of-memory kill count. Gateway stores the last report. A time after now is taken as now. The report never extends the machine's longest run (a server setting, from the person's last create, wake or access). Gateway puts the machine to sleep (`idle`), keeping its disk, when its agent was idle for its organization's `cloudIdleMinutes` (5 by default), counted from the later of the agent's finish and the machine's last create, wake or access, and never while its agent works. The person's interactions do not keep it up. A machine whose host sends no report for 15 minutes (or never sent one) sleeps 20 minutes after its last interaction, create, wake or access. A rise in the out-of-memory count restarts the machine one size bigger, up to `large` (`resize`).",
+        "summary": "A cloud machine's heartbeat, sent by its host (`nexus-host`) every minute with the machine's own Nexus token (the one in `~/.nexus/host/credentials`): whether its agent works, since when it is idle, the person's last interaction and the kernel's out-of-memory kill count. Gateway stores the last report. A time after now is taken as now. The report never extends the machine's longest run (a server setting, from the person's last create, wake or access). Gateway puts the machine to sleep (`idle`), keeping its disk, when its agent was idle for its organization's `cloudIdleMinutes` (5 by default), counted from the later of the agent's finish and the machine's last create, wake or access, and never while its agent works. The person's interactions do not keep it up. A machine whose host sends no report for 15 minutes (or never sent one) sleeps 20 minutes after its last interaction, create, wake or access. A rise in the out-of-memory count restarts the machine one size bigger, up to `large` (`resize`). `nextRunAt` says when the machine's next scheduled run is due: when the machine sleeps then, Gateway wakes it about two minutes before, once for each due time and at most once in 10 minutes. That wake is its person's: the same budget, daily starts, trial and queue apply.",
         "parameters": [
           {
             "name": "id",
@@ -5333,7 +5333,7 @@
             }
           },
           "400": {
-            "description": "The body is not `{ busy, agentIdleSince, interactedAt, oomKills }`, or a time is not RFC 3339 (`invalid_time`)."
+            "description": "The body is not `{ busy, agentIdleSince, interactedAt, oomKills, nextRunAt }`, or a time is not RFC 3339 or `nextRunAt` is more than 8 days from now (`invalid_time`)."
           },
           "403": {
             "description": "The caller's token is not this machine's own (`not_machine_token`): only the machine reports its activity."
@@ -6519,7 +6519,7 @@
             }
           },
           "400": {
-            "description": "A field is wrong: `invalid_repo` (not GitHub `owner/name`), `agent_retired` (the agent is retired), `invalid_agent` (not an agent this Gateway runs in cloud sessions), `invalid_model`, `model_required` (no agent and no model), `unknown_model`, `model_coming_soon` or `unsupported_cloud_model` (no cloud agent runs the model), `agent_model_mismatch` (the model runs on another agent; `error.nexus` names `agent`, `model` and `modelAgent`), `invalid_permission_mode`, `permission_mode_above_parent` (a session-started child names a mode above its parent's; `error.nexus.permissionMode` names the highest it may), `invalid_effort`, `start_options_need_cloud`, `invalid_prompt`, `invalid_started_by`, `idempotency_key_required`, or `project_id_unsupported` (project starts are disabled). With `location: local`: `invalid_location`, `device_needs_local`, `invalid_device`, `device_unavailable` (the device is not one of your computers that runs local sessions) or `ambiguous_local_device` (several computers online, no default and no tree computer; `error.nexus.computers` lists them as `{ id, name, online }`).",
+            "description": "A field is wrong: `invalid_repo` (not GitHub `owner/name`), `agent_retired` (the agent is retired), `invalid_agent` (not an agent this Gateway runs in cloud sessions), `invalid_model`, `model_required` (no agent and no model), `unknown_model`, `model_coming_soon` or `unsupported_cloud_model` (no cloud agent runs the model), `agent_model_mismatch` (the model runs on another agent; `error.nexus` names `agent`, `model` and `modelAgent`), `invalid_permission_mode`, `permission_mode_above_parent` (a session-started child names a mode above its parent's; `error.nexus.permissionMode` names the highest it may), `invalid_effort`, `invalid_host_version`, `start_options_need_cloud`, `invalid_prompt`, `invalid_started_by`, `idempotency_key_required`, or `project_id_unsupported` (project starts are disabled). With `location: local`: `invalid_location`, `device_needs_local`, `invalid_device`, `device_unavailable` (the device is not one of your computers that runs local sessions) or `ambiguous_local_device` (several computers online, no default and no tree computer; `error.nexus.computers` lists them as `{ id, name, online }`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -6707,6 +6707,7 @@
             "invalid_agent": "The selected agent cannot run in this environment.",
             "invalid_device": "The computer identifier is invalid.",
             "invalid_effort": "The request names an unsupported effort level.",
+            "invalid_host_version": "The host version is not a version.",
             "invalid_idempotency_key": "The request key is malformed.",
             "invalid_location": "The location must be cloud or local.",
             "invalid_model": "The model name is invalid.",
@@ -16009,6 +16010,222 @@
         "x-nexus-permission": "members.read"
       }
     },
+    "/v1/orgs/seats": {
+      "get": {
+        "tags": [
+          "Nexus Gateway › Orgs"
+        ],
+        "operationId": "listSeats",
+        "summary": "The organization's seats (anyone in it): `limit` and `free` (null when every member holds a seat), `assigned`, `pending` (seats that pending invitations and pending team memberships hold), `canBuy`, `max` (the most seats a purchase may reach, null when `canBuy` is false), and each member with `holdsSeat`. A member without a seat waits for one; a seat that frees up goes to the member who waited longest.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeatsView"
+                },
+                "example": {
+                  "limit": 3,
+                  "source": "stripe",
+                  "assigned": 2,
+                  "free": 1,
+                  "pending": 1,
+                  "max": 3,
+                  "canBuy": true,
+                  "members": [
+                    {
+                      "userId": "usr_ana",
+                      "email": "ana@acme.test",
+                      "name": "Ana",
+                      "role": "owner",
+                      "joinedAt": "2026-12-01T10:00:00.000Z",
+                      "holdsSeat": true,
+                      "assignedAt": "2026-12-01T10:00:00.000Z",
+                      "assignedBy": null
+                    },
+                    {
+                      "userId": "usr_bo",
+                      "email": "bo@acme.test",
+                      "name": "Bo",
+                      "role": "member",
+                      "joinedAt": "2026-12-02T10:00:00.000Z",
+                      "holdsSeat": true,
+                      "assignedAt": "2026-12-02T10:00:00.000Z",
+                      "assignedBy": "usr_ana"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "members.read"
+      }
+    },
+    "/v1/orgs/seats/{userId}": {
+      "put": {
+        "tags": [
+          "Nexus Gateway › Orgs"
+        ],
+        "operationId": "assignSeat",
+        "summary": "Give a member a free seat (owners and admins). A member who holds one keeps it. 404 `not_a_member`; 409 `no_free_seat` when every seat is held, `no_seat_limit` when every member holds a seat.",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "userId",
+                    "assignedAt"
+                  ],
+                  "properties": {
+                    "userId": {
+                      "type": "string"
+                    },
+                    "assignedAt": {
+                      "type": "string"
+                    },
+                    "assignedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this organization (`not_a_member`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Every seat is held (`no_free_seat`), or the organization has no seat limit (`no_seat_limit`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "members.manage"
+      },
+      "delete": {
+        "tags": [
+          "Nexus Gateway › Orgs"
+        ],
+        "operationId": "unassignSeat",
+        "summary": "Take a member's seat back (owners and admins). They stay a member and wait for a seat. 404 `no_seat` when they hold none.",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "userId",
+                    "unassigned"
+                  ],
+                  "properties": {
+                    "userId": {
+                      "type": "string"
+                    },
+                    "unassigned": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "They hold no seat (`no_seat`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "members.manage"
+      }
+    },
     "/v1/orgs/invitations": {
       "get": {
         "tags": [
@@ -16144,6 +16361,11 @@
                   "expect": {
                     "type": "integer",
                     "description": "Required to send more than one invitation: how many you confirmed."
+                  },
+                  "addSeats": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Buy the seats the invitations need (`seats.needed` of a dry run) on the per-seat plan, prorated and at once, before sending. Needs an owner or a billing manager."
                   }
                 }
               }
@@ -16152,7 +16374,7 @@
         },
         "responses": {
           "200": {
-            "description": "OK",
+            "description": "OK. In an organization whose seats have a limit, a dry run also names `seats`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16177,6 +16399,57 @@
                   "counts": {
                     "sent": 1,
                     "already_member": 1
+                  }
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "The seat purchase of `addSeats: true` failed (`payment_failed`); nothing was sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`addSeats: true` from someone who is neither an owner nor a billing manager (`seats_need_billing`); nothing was sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "message": "adding seats needs an owner or a billing manager; ask one to add seats",
+                    "type": "permission_error",
+                    "code": "seats_need_billing"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The invitations need more seats than are available and the send did not buy them (`no_free_seat`): no `addSeats`, or the seats cannot be bought. `error.nexus` is a `SeatNumbers`. Nothing was sent. Also `count_changed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "message": "this organization needs 2 more seats; ask its owner to add them",
+                    "type": "invalid_request_error",
+                    "code": "no_free_seat",
+                    "nexus": {
+                      "needed": 2,
+                      "free": 1,
+                      "pending": 1,
+                      "available": 0,
+                      "canBuy": true
+                    }
                   }
                 }
               }
@@ -22770,7 +23043,7 @@
           "Nexus Gateway › Analytics"
         ],
         "operationId": "getAgentSessionStats",
-        "summary": "Agent session statistics: the agent sessions started on each UTC day of a range (inclusive; at most 366), with their outcomes and approximate median and p90 durations, grouped by day, agent, route or person. A session counts on the day it started. Days are kept 367 days, past the 500 newest sessions an organization keeps. Owners and admins see the organization; members only themselves.",
+        "summary": "Agent session statistics: the agent sessions started on each UTC day of a range (inclusive; at most 366), with their outcomes and approximate median and p90 durations, grouped by day, agent, route, person or location. A session counts on the day it started. Days are kept 367 days, past the 500 newest sessions an organization keeps. Owners and admins see the organization; members only themselves.",
         "parameters": [
           {
             "name": "from",
@@ -22796,14 +23069,15 @@
             "name": "groupBy",
             "in": "query",
             "required": false,
-            "description": "day (default), agent, via or person",
+            "description": "day (default), agent, via, person or location. location groups by where the sessions ran: local, cloud or unknown. unknown = sessions started that day minus the located ones; days before the location rows count as unknown.",
             "schema": {
               "type": "string",
               "enum": [
                 "day",
                 "agent",
                 "via",
-                "person"
+                "person",
+                "location"
               ],
               "default": "day"
             }
@@ -37652,6 +37926,139 @@
         "x-nexus-permission": "org.billing"
       }
     },
+    "/v1/billing/seats": {
+      "post": {
+        "tags": [
+          "Nexus Gateway › Orgs"
+        ],
+        "operationId": "changeSeats",
+        "summary": "Change the seat count of the organization's per-seat plan (owners and billing managers). Body: `seats` and `dryRun`. More seats apply now: Stripe prorates them and invoices the difference at once, and the seats free up at once, going first to members who wait for one, oldest join first. Fewer seats apply at the period's end, never fewer than the seats assigned (`seats_assigned`). The most is max(the plan's least seats, members + pending invitations), `max` on `GET /v1/orgs/seats`; more is 400 `too_many_seats`. `dryRun: true` answers `when`, `at` and `amountDueUsd` and changes nothing. The Idempotency-Key header keys the Stripe call.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "seats"
+                ],
+                "properties": {
+                  "seats": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "dryRun": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanChange"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a whole number, or the plan has no seats (`invalid_seats`); fewer than the seats assigned (`seats_assigned`); more than the most (`too_many_seats`, `error.nexus` is `{max}`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "message": "the teams_pro plan takes at most 5 seats now: one for each member and each pending invitation; invite people to add seats",
+                    "type": "invalid_request_error",
+                    "code": "too_many_seats",
+                    "nexus": {
+                      "max": 5
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Stripe could not take the payment (`payment_failed`); nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Neither an owner nor a billing manager (`permission_error`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No paid plan (`no_plan`), or the plan is ending (`plan_ending`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "502": {
+            "description": "Stripe refused the call or did not answer (`stripe_error`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stripe or a server setting is not configured (`not_configured`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "org.billing"
+      }
+    },
     "/v1/billing/plans": {
       "get": {
         "tags": [
@@ -37741,7 +38148,7 @@
             }
           },
           "400": {
-            "description": "An unknown plan or interval, seats out of range, a plan for the other kind of organization, or the plan the organization is on",
+            "description": "An unknown plan or interval, seats out of range, a plan for the other kind of organization, or the plan the organization is on. More seats on a per-seat plan than max(its least seats, members + pending invitations) is `too_many_seats`, with `error.nexus.max`",
             "content": {
               "application/json": {
                 "schema": {
@@ -41752,7 +42159,7 @@
             }
           },
           "409": {
-            "description": "Your organization runs its machines on Nexus Cloud only, so no `byoc` runner is usable (`runner_not_allowed`)",
+            "description": "Your organization runs its machines on Nexus Cloud only, so no `byoc` runner is usable (`runner_not_allowed`). A bot you see has this name already, compared trimmed and without case (`bot_name_taken`): your own and the company's for a personal bot, the company's for a company bot",
             "content": {
               "application/json": {
                 "schema": {
@@ -41925,7 +42332,7 @@
             }
           },
           "409": {
-            "description": "Nexus can't be renamed (`nexus_bot`). `paused: false` can't lift a system pause (`bot_system_pause`). A `runnerId` while your organization runs on Nexus Cloud only is `runner_not_allowed`.",
+            "description": "Nexus can't be renamed (`nexus_bot`). `paused: false` can't lift a system pause (`bot_system_pause`). A `runnerId` while your organization runs on Nexus Cloud only is `runner_not_allowed`. A new `name` another bot you see has already is `bot_name_taken`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -41942,7 +42349,7 @@
           "Nexus Gateway › Bots"
         ],
         "operationId": "deleteBot",
-        "summary": "Delete a custom bot, with its triggers. Nexus can't be deleted (409 `nexus_bot`): pause it instead. Behind a server setting (off by default): off, the route is not mounted and answers 404 as an unknown path does, and GET /v1/openapi.json leaves it out. Its `time` triggers' schedules go with it.",
+        "summary": "Delete a custom bot, with its triggers. Nexus can't be deleted (409 `nexus_bot`): pause it instead. Behind a server setting (off by default): off, the route is not mounted and answers 404 as an unknown path does, and GET /v1/openapi.json leaves it out. Its `time` triggers' schedules go with it. Its runs that are not final (`queued`, `running`, `needs_decision`) are cancelled, and each run's session and open workers get a stop.",
         "parameters": [
           {
             "name": "id",
@@ -42378,6 +42785,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "This server does not start cloud bots' runs (`bot_runs_off`), so nothing was queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "x-nexus-permission": "routines.use"
@@ -42703,7 +43120,7 @@
             }
           },
           "400": {
-            "description": "Not a trigger (`invalid_trigger`): an unknown field, a missing kind or prompt, a prompt over 4000 characters, a `time` trigger without a schedule or another kind with one, `overlap` or `catchUp` on a trigger that is not `time`, an interval under 600 s, a bad cron line or time zone.",
+            "description": "Not a trigger (`invalid_trigger`): an unknown field, a missing kind or prompt, a prompt over 4000 characters, a `time` trigger without a schedule or another kind with one, `overlap` or `catchUp` on a trigger that is not `time`, an interval under 600 s, a bad cron line or time zone. An enabled schedule that runs more often than the bot's `limits.runsPerHour` is `trigger_too_often`, with `runsPerHour` and `limit` in its details.",
             "content": {
               "application/json": {
                 "schema": {
@@ -42807,7 +43224,7 @@
             }
           },
           "400": {
-            "description": "Not a trigger (`invalid_trigger`): an unknown field, a missing kind or prompt, a prompt over 4000 characters, a `time` trigger without a schedule or another kind with one, `overlap` or `catchUp` on a trigger that is not `time`, an interval under 600 s, a bad cron line or time zone.",
+            "description": "Not a trigger (`invalid_trigger`): an unknown field, a missing kind or prompt, a prompt over 4000 characters, a `time` trigger without a schedule or another kind with one, `overlap` or `catchUp` on a trigger that is not `time`, an interval under 600 s, a bad cron line or time zone. An enabled schedule that runs more often than the bot's `limits.runsPerHour` is `trigger_too_often`, with `runsPerHour` and `limit` in its details.",
             "content": {
               "application/json": {
                 "schema": {
@@ -43909,7 +44326,7 @@
             }
           },
           "503": {
-            "description": "The service's migration that makes bot sessions has not run here yet (`bot_sessions_not_migrated`).",
+            "description": "The service's migration that makes bot sessions has not run here yet (`bot_sessions_not_migrated`). Or: this server does not start cloud bots' runs (`bot_runs_off`), so nothing was queued.",
             "content": {
               "application/json": {
                 "schema": {
@@ -53788,6 +54205,72 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 20
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "connectors.use"
+      }
+    },
+    "/v1/connectors/github/code_search": {
+      "post": {
+        "tags": [
+          "Connectors"
+        ],
+        "operationId": "connector_github_code_search",
+        "summary": "github: Search a repository's code with GitHub's code search, such as `greet language:typescript` or `TODO path:src`: 100 files a page, each with its path, blob sha, link and the matching fragments, and the next page. GitHub searches the default branch only, and files under 384 KB only. `estimated_total` is GitHub's estimate, not a count.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "repo",
+                  "query"
+                ],
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "examples": [
+                      "https://github.com/nexus-demo/hello-factory"
+                    ]
+                  },
+                  "query": {
+                    "type": "string",
+                    "description": "Words and GitHub code search qualifiers such as `language:` or `path:`; the repository is added. No `repo:`, `org:` or `user:`.",
+                    "examples": [
+                      "greet language:typescript"
+                    ]
+                  },
+                  "page": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
                   }
                 }
               }
@@ -70508,7 +70991,7 @@
         "properties": {
           "key": {
             "type": "string",
-            "description": "The day (YYYY-MM-DD), the agent, the route (`nexus`, `subscription`, `ori`) or the person's userId (empty for a key with no person)."
+            "description": "The day (YYYY-MM-DD), the agent, the route (`nexus`, `subscription`, `ori`), the person's userId (empty for a key with no person) or the location (`local`, `cloud`, `unknown`). With `groupBy=location`, a group has only `key` and `started`."
           },
           "started": {
             "type": "integer",
@@ -70594,7 +71077,8 @@
               "day",
               "agent",
               "via",
-              "person"
+              "person",
+              "location"
             ]
           },
           "totals": {
@@ -70636,6 +71120,29 @@
                 "lost": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "byLocation": {
+                  "type": "object",
+                  "description": "With `groupBy=location` only: the sessions started that day by location. `unknown` is the day's sessions started minus the located ones.",
+                  "properties": {
+                    "local": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "cloud": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "unknown": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "local",
+                    "cloud",
+                    "unknown"
+                  ]
                 }
               },
               "required": [
@@ -72096,6 +72603,13 @@
             "additionalProperties": {
               "type": "integer"
             }
+          },
+          "seats": {
+            "$ref": "#/components/schemas/InvitationSeats"
+          },
+          "seatsAdded": {
+            "type": "integer",
+            "description": "The seats this send bought (`addSeats: true`); 0 when it bought none."
           }
         },
         "required": [
@@ -72104,8 +72618,211 @@
           "checkedClerk",
           "toSend",
           "results",
-          "counts"
+          "counts",
+          "seatsAdded"
         ]
+      },
+      "InvitationSeats": {
+        "type": "object",
+        "description": "On a dry run of an organization whose seats have a limit: the seats the invitations need. A pending invitation or pending team membership holds a seat, so `available` is `free` less `pending`.",
+        "required": [
+          "limit",
+          "free",
+          "pending",
+          "available",
+          "needed",
+          "canBuy",
+          "perSeatUsd",
+          "amountDueUsd",
+          "interval"
+        ],
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "free": {
+            "type": "integer",
+            "description": "The limit less the members who hold a seat."
+          },
+          "pending": {
+            "type": "integer",
+            "description": "People invited or pending in a team who are not members yet, each email once."
+          },
+          "available": {
+            "type": "integer",
+            "description": "max(0, free - pending): the seats new invitations may take."
+          },
+          "needed": {
+            "type": "integer",
+            "description": "The seats to buy before these invitations can be sent; 0 sends as before."
+          },
+          "canBuy": {
+            "type": "boolean",
+            "description": "The seats come from a Stripe plan that is not ending, outside a contract. A partner-code grant cannot buy."
+          },
+          "perSeatUsd": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The plan's recurring price of one seat for `interval`, a decimal string; null when `canBuy` is false."
+          },
+          "amountDueUsd": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The prorated amount due now for `needed` more seats, a decimal string; null when `canBuy` is false."
+          },
+          "interval": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "month",
+              "year",
+              null
+            ]
+          }
+        }
+      },
+      "SeatsView": {
+        "type": "object",
+        "required": [
+          "limit",
+          "source",
+          "assigned",
+          "free",
+          "pending",
+          "max",
+          "canBuy",
+          "members"
+        ],
+        "properties": {
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Null when the organization has no seat limit: every member holds a seat."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "stripe",
+              "grant",
+              null
+            ]
+          },
+          "assigned": {
+            "type": "integer"
+          },
+          "free": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pending": {
+            "type": "integer",
+            "description": "Seats that pending invitations and pending team memberships hold, each email once."
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The most seats a purchase may reach: max(the plan's least seats, members + pending). Null when `canBuy` is false."
+          },
+          "canBuy": {
+            "type": "boolean"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "userId",
+                "role",
+                "holdsSeat"
+              ],
+              "properties": {
+                "userId": {
+                  "type": "string"
+                },
+                "email": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "role": {
+                  "type": "string"
+                },
+                "joinedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "holdsSeat": {
+                  "type": "boolean",
+                  "description": "False: the member waits for a seat."
+                },
+                "assignedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "assignedBy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "SeatNumbers": {
+        "type": "object",
+        "description": "`error.nexus` of 409 `no_free_seat`.",
+        "required": [
+          "needed",
+          "free",
+          "pending",
+          "available",
+          "canBuy"
+        ],
+        "properties": {
+          "needed": {
+            "type": "integer"
+          },
+          "free": {
+            "type": "integer"
+          },
+          "pending": {
+            "type": "integer"
+          },
+          "available": {
+            "type": "integer"
+          },
+          "canBuy": {
+            "type": "boolean"
+          }
+        }
       },
       "AuditEvent": {
         "type": "object",
@@ -80482,6 +81199,12 @@
           "originComputerId": {
             "type": "string",
             "description": "Your own computer's id, when a session on it starts this one: Gateway keeps it as the tree's computer, so a local child of this session can go back to it. Ignored when it is not one of your computers."
+          },
+          "hostVersion": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[0-9A-Za-z.+-]+$",
+            "description": "The exact `nexus-host` version the app's own host reports. The first turn waits, for three minutes at most, until the machine's host reports it. Absent or blank: no wait. Otherwise not a version: 400 `invalid_host_version`."
           }
         }
       },
@@ -81220,6 +81943,13 @@
               "null"
             ],
             "description": "Send it as `cursor` to read the next page. Null on the last page."
+          },
+          "enabledCloudAgents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentId"
+            },
+            "description": "The agents this Gateway enables for a headless Cloud start: the same catalog predicate and runtime Cloud limits as `POST /v1/sessions`. Absent on an older Gateway: only `claude` and `codex` are then enabled. An explicit empty array enables none."
           }
         }
       },
@@ -81322,6 +82052,10 @@
             "items": {
               "$ref": "#/components/schemas/CloudMachine"
             }
+          },
+          "unavailable": {
+            "type": "string",
+            "description": "Why this organization can start no machine now, as the error code a start is refused with: `cloud_not_enabled` or `cloud_stopped`. Absent when it can."
           }
         }
       },
@@ -81412,6 +82146,14 @@
             "type": "integer",
             "minimum": 0,
             "description": "How many processes the kernel killed for want of memory since the machine started (its cgroup's `oom_kill`, else the system's)."
+          },
+          "nextRunAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the machine's next scheduled run is due, at most 8 days from now; null or absent when there is none. Each report replaces the last one's."
           }
         }
       },
@@ -89045,6 +89787,11 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "nextRunAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "A `time` trigger's next run, while its schedule fires. Absent for other triggers, and while the trigger is off or its bot is paused"
           }
         }
       },
