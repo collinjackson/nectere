@@ -426,6 +426,17 @@ class _SessionViewState extends State<SessionView> {
         (c['expiresAt'] as num) > _serverNow();
   }
 
+  /// Phone control is on, but the computer's lease ran out: it is asleep or offline. A message
+  /// can still wait for it (a v2 command, up to 24 hours).
+  bool get _asleep {
+    final c = control;
+    return c != null &&
+        c['enabled'] == true &&
+        c['runnerDeviceId'] is String &&
+        c['expiresAt'] is num &&
+        (c['expiresAt'] as num) <= _serverNow();
+  }
+
   Future<void> _pollControl() async {
     final id = widget.threadId;
     try {
@@ -451,7 +462,8 @@ class _SessionViewState extends State<SessionView> {
   /// Seals and sends a command to the computer running this session.
   Future<void> _command(Map<String, dynamic> action) async {
     final c = control;
-    if (!_controllable || c == null) return;
+    final waits = !_controllable && _asleep && action['kind'] == 'send';
+    if ((!_controllable && !waits) || c == null) return;
     final runnerId = c['runnerDeviceId'] as String;
     final runner = widget.hub.devices.where((d) => d.id == runnerId && d.state == 'trusted').firstOrNull;
     if (runner == null) {
@@ -466,13 +478,15 @@ class _SessionViewState extends State<SessionView> {
         runnerEncryptionKey: runner.encryptionKey,
         threadId: widget.threadId,
         action: action,
-        expiresAt: _serverNow() + 60000,
+        // A waiting command lives up to 24 hours; a minute less leaves room for clock skew.
+        expiresAt: _serverNow() + (waits ? 24 * 60 * 60 * 1000 - 60000 : 60000),
+        waits: waits,
       );
       final sent = await widget.hub.api.sendCommand(widget.threadId, envelope);
       setState(() {
         lastCommandId = envelope['id'] as String;
         lastCommandState = (sent['state'] as String?) ?? 'queued';
-        controlNote = null;
+        controlNote = waits ? 'Waiting for the computer to wake (up to 24 hours).' : null;
         if (action['kind'] == 'send') composer.clear();
       });
     } catch (e) {
@@ -604,7 +618,8 @@ class _SessionViewState extends State<SessionView> {
 
   Widget _controls(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    if (!_controllable) {
+    final asleep = !_controllable && _asleep;
+    if (!_controllable && !asleep) {
       return Text(
         control == null
             ? 'Remote control appears here while this session runs on a computer that allows it.'
@@ -628,14 +643,19 @@ class _SessionViewState extends State<SessionView> {
               controller: composer,
               minLines: 1,
               maxLines: 8,
-              decoration: const InputDecoration(hintText: 'Message the agent', border: OutlineInputBorder()),
+              decoration: InputDecoration(
+                hintText: asleep ? 'The computer is asleep: the message waits for it' : 'Message the agent',
+                border: const OutlineInputBorder(),
+              ),
             ),
           ),
         ),
         const SizedBox(width: 8),
         IconButton.filled(tooltip: 'Send', icon: const Icon(Icons.send), onPressed: _send),
-        const SizedBox(width: 4),
-        IconButton.outlined(tooltip: 'Stop', icon: const Icon(Icons.stop), onPressed: () => _command({'kind': 'stop'})),
+        if (!asleep) ...[
+          const SizedBox(width: 4),
+          IconButton.outlined(tooltip: 'Stop', icon: const Icon(Icons.stop), onPressed: () => _command({'kind': 'stop'})),
+        ],
       ]),
       if (lastCommandState != null)
         Padding(padding: const EdgeInsets.only(top: 4), child: Semantics(container: true, liveRegion: true, child: Text('Last command: $lastCommandState', style: t.bodySmall))),

@@ -94,10 +94,11 @@ List<Map<String, dynamic>> openEvents({
 
 @JS('nectereCrypto.sealCommand')
 external JSString _sealCommand(JSString secret, JSString senderId, JSString runnerId, JSString runnerEncryptionKey,
-    JSString threadId, JSString actionJson, JSNumber expiresAt);
+    JSString threadId, JSString actionJson, JSNumber expiresAt, JSBoolean waits);
 
 /// A Code command for the computer running a session, sealed to it and signed by this device:
-/// the envelope for `POST /v1/threads/{id}/commands`.
+/// the envelope for `POST /v1/threads/{id}/commands`. With [waits], it waits for a computer that is
+/// asleep (signed as `nexus-code-command-v2`; [expiresAt] up to 24 hours ahead).
 Map<String, dynamic> sealCommand({
   required String secret,
   required String senderId,
@@ -106,8 +107,9 @@ Map<String, dynamic> sealCommand({
   required String threadId,
   required Map<String, dynamic> action,
   required int expiresAt,
+  bool waits = false,
 }) {
   final out = _sealCommand(secret.toJS, senderId.toJS, runnerId.toJS, runnerEncryptionKey.toJS, threadId.toJS,
-      jsonEncode(action).toJS, expiresAt.toJS);
+      jsonEncode(action).toJS, expiresAt.toJS, waits.toJS);
   return jsonDecode(out.toDart) as Map<String, dynamic>;
 }

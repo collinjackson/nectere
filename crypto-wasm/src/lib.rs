@@ -171,7 +171,10 @@ pub fn open_events(
 /// A Code command for the computer running a session (phone control), sealed to that computer and
 /// signed by this device, as Nexus's clients build it: a one-off content key locked to the runner
 /// under the command's id, the body `{"version":1,"threadId","action"}` sealed with it, and the
-/// `nexus-code-command-v1` message signed. Returns the envelope for `POST /v1/threads/{id}/commands`.
+/// `nexus-code-command-v1` message signed. A command that `waits` for a sleeping computer (up to 24
+/// hours) is signed as `nexus-code-command-v2` instead, with `true` after the expiry, so a runner
+/// that verifies only v1 never runs it. Returns the envelope for `POST /v1/threads/{id}/commands`.
+#[allow(clippy::too_many_arguments)]
 fn seal_command_inner(
     secret: &str,
     sender_id: &str,
@@ -180,6 +183,7 @@ fn seal_command_inner(
     thread_id: &str,
     action: serde_json::Value,
     expires_at: i64,
+    waits: bool,
 ) -> Result<serde_json::Value, String> {
     let me = device_from_secret(secret).map_err(|_| "bad device secret".to_string())?;
     let runner_key: [u8; 32] = B64
@@ -193,18 +197,27 @@ fn seal_command_inner(
     let plaintext = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
     let locked = B64.encode(key.lock_for(&id, runner_id, &runner_key).map_err(|e| e.to_string())?);
     let sealed = B64.encode(key.seal_event(&id, 0, &plaintext).map_err(|e| e.to_string())?);
-    let message =
-        format!("nexus-code-command-v1\n{thread_id}\n{id}\n{sender_id}\n{runner_id}\n{expires_at}\n{locked}\n{sealed}");
-    Ok(serde_json::json!({
+    let routing = format!("{thread_id}\n{id}\n{sender_id}\n{runner_id}\n{expires_at}");
+    let message = if waits {
+        format!("nexus-code-command-v2\n{routing}\ntrue\n{locked}\n{sealed}")
+    } else {
+        format!("nexus-code-command-v1\n{routing}\n{locked}\n{sealed}")
+    };
+    let mut env = serde_json::json!({
         "id": id, "senderDeviceId": sender_id, "runnerDeviceId": runner_id, "expiresAt": expires_at,
         "lockedKey": locked, "sealed": sealed, "signature": B64.encode(me.sign(&message)),
-    }))
+    });
+    if waits {
+        env["waits"] = serde_json::json!(true);
+    }
+    Ok(env)
 }
 
-/// `sealCommand(secret, senderId, runnerId, runnerEncryptionKey, threadId, actionJson, expiresAt)`:
+/// `sealCommand(secret, senderId, runnerId, runnerEncryptionKey, threadId, actionJson, expiresAt, waits)`:
 /// the envelope JSON (see `seal_command_inner`). `actionJson` is `{"kind":"send","text"}`,
 /// `{"kind":"stop"}` or `{"kind":"approve","requestId","decision","message","answers"}`.
 #[wasm_bindgen(js_name = sealCommand)]
+#[allow(clippy::too_many_arguments)]
 pub fn seal_command(
     secret: &str,
     sender_id: &str,
@@ -213,9 +226,10 @@ pub fn seal_command(
     thread_id: &str,
     action_json: &str,
     expires_at: f64,
+    waits: bool,
 ) -> Result<String, JsError> {
     let action: serde_json::Value = serde_json::from_str(action_json).map_err(err)?;
-    seal_command_inner(secret, sender_id, runner_id, runner_encryption_key, thread_id, action, expires_at as i64)
+    seal_command_inner(secret, sender_id, runner_id, runner_encryption_key, thread_id, action, expires_at as i64, waits)
         .map(|v| v.to_string())
         .map_err(|e| JsError::new(&e))
 }
@@ -239,6 +253,7 @@ mod tests {
             &thread,
             action.clone(),
             1_700_000_060_000,
+            false,
         )
         .unwrap();
         let s = |k: &str| env[k].as_str().unwrap().to_string();
@@ -256,5 +271,32 @@ mod tests {
         assert!(e2e::verify(&phone.signing_key(), &message, &B64.decode(s("signature")).unwrap()));
         // Another device cannot open it.
         assert!(DeviceKey::generate().unlock_content_key(&id, 0, "dev_runner", &locked).is_err());
+    }
+
+    /// A command that waits for a sleeping computer is signed as v2 and says so in its envelope.
+    #[test]
+    fn a_waiting_command_is_signed_as_v2() {
+        let phone = DeviceKey::generate();
+        let runner = DeviceKey::generate();
+        let env = seal_command_inner(
+            &B64.encode(&phone.secret_bytes()[..]),
+            "dev_phone",
+            "dev_runner",
+            &B64.encode(runner.encryption_key()),
+            "thread-1",
+            serde_json::json!({ "kind": "send", "text": "later" }),
+            1_700_086_400_000,
+            true,
+        )
+        .unwrap();
+        assert_eq!(env["waits"], true);
+        let s = |k: &str| env[k].as_str().unwrap().to_string();
+        let message = format!(
+            "nexus-code-command-v2\nthread-1\n{}\ndev_phone\ndev_runner\n1700086400000\ntrue\n{}\n{}",
+            s("id"),
+            s("lockedKey"),
+            s("sealed")
+        );
+        assert!(e2e::verify(&phone.signing_key(), &message, &B64.decode(s("signature")).unwrap()));
     }
 }
