@@ -4,10 +4,16 @@ How close nectere-server is to the Nexus wire protocol, measured two ways.
 
 ## Schema test
 
-`nexus-openapi.json` is the Nexus API contract, copied unchanged from
-[nexus-xyz/nexus](https://github.com/nexus-xyz/nexus) at commit
-`3b00c4010a2ad58994e9699bd9c0856e5827fb8c` (`crates/nexus-client/contract/openapi.json`, API 0.45.0),
-under the MIT license in `LICENSE-NEXUS-MIT`.
+`nexus-openapi.json` is the Nexus API contract as Nexus serves it at
+<https://api.nexus.inc/v1/openapi.json>, pretty-printed and otherwise unchanged. Nexus kept it in
+[nexus-xyz/nexus](https://github.com/nexus-xyz/nexus) (`crates/nexus-client/contract/openapi.json`,
+MIT, `LICENSE-NEXUS-MIT`) until 2026-12-10, and now publishes only the served copy, with no history
+and an `info.version` (0.45.0) that does not change when operations are added.
+[CONTRACT-CHANGES.md](CONTRACT-CHANGES.md) keeps that history: one dated entry per change, with the
+sha256 of the served bytes and every core operation added, removed or changed. It starts from the
+repository's copies (2026-12-03 and 2026-12-08). `tools/refresh_contract.py` fetches and logs a new
+copy, and `.github/workflows/contract-watch.yml` runs it daily and opens a pull request when the
+contract changed.
 
 `server/tests/schema.rs` runs a scripted session against nectere-server and checks every response
 against this contract: the status code must be one the contract lists, and the body must match its
@@ -22,8 +28,8 @@ committed copies are stale.
 cargo test -p nectere-server --test schema -- --nocapture
 ```
 
-To update the contract, copy the file from a newer commit, update the commit above, and fix what
-the test then reports.
+To update the contract, run `tools/refresh_contract.py` (or merge contract-watch's pull request) and
+fix what the test then reports.
 
 ## Session-sync acceptance test
 
