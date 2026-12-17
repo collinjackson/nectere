@@ -3,7 +3,7 @@
   "info": {
     "title": "Nexus API",
     "version": "0.45.0",
-    "description": "The one Nexus API: Nexus Gateway's own endpoints plus every registered capability at /v1/{product}/{capability}/{verb}. This file holds Gateway's part; GET /v1/openapi.json serves it merged with each module's and connector's operations. MVP: not a stable contract yet.\n\n## Permissions\n\nEvery operation names the action it needs in `x-nexus-permission`; the router checks it before the handler runs. A lead is a member who leads at least one team. A service account's key (`nxsa_…`) holds the public endpoints only, until a Policy Engine statement admits it to more. An agent link's token (`nxo_…`) is no column: it holds what the person who linked it granted, cut down to that person's role now.\n\n| Action | Owner | Admin | Lead | Member | Service account | Bot | Sandbox | Module key | Signed out | Covers |\n| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | --- |\n| `public` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | Public: sign up, the API description, the device login, signed webhooks |\n| `ui.session` | – | – | – | – | – | – | – | – | – | Start a Nexus UI session (Nexus UI's server only, with its shared secret) |\n| `authenticated` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | Any valid credential: who it is, and nothing else (GET /v1/auth/whoami); an agent link and an operator hold it whatever their grant, and no grant names it |\n| `org.read` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Read the organization: who you are, its modules, provider keys (masked), linked repositories, the subscription, agent policy (deprecated alias) |\n| `org.create` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Create a company organization: you become its owner |\n| `org.settings` | ✓ | ✓ | – | – | – | – | – | – | – | Change the organization's settings: its name, slug and logo, how long chat messages are kept |\n| `org.transfer` | ✓ | – | – | – | – | – | – | – | – | Transfer ownership of the organization |\n| `org.delete` | ✓ | – | – | – | – | – | – | – | – | Delete the organization (no endpoint yet) |\n| `org.billing` | ✓ | – | – | – | – | – | – | – | – | Billing: the card on file, the monthly invoices, and the subscription's payer and billing contact |\n| `members.read` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | List the organization's members (spend only for owners, admins and yourself) |\n| `members.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Change a member's role, remove a member |\n| `members.invite` | ✓ | ✓ | – | – | – | – | – | – | – | Invite people by email |\n| `keys.manage_own` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Create, list and revoke your own API keys and tokens; sign out |\n| `account.delete` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Delete your own account from a sign-in, not an API key: your sign-in, your personal organization and your place in every organization (not while you own a company organization) |\n| `keys.manage_all` | ✓ | ✓ | – | – | – | – | – | – | – | List and revoke anyone's API keys and tokens |\n| `service_accounts.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Make, list and revoke the organization's service accounts; issue, rotate and revoke their keys |\n| `agent_links.manage_own` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Link an agent that acts for you; list and unlink your own agent links (anyone's: owners and admins) |\n| `provider_keys.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Add, replace, disable, enable and remove the organization's provider keys (BYOK) |\n| `budgets.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Set the organization's budget and each team's cap; set the default per person as an owner, and each person's limit as an owner or as an admin an owner allowed (budgets.delegate) |\n| `budgets.delegate` | ✓ | – | – | – | – | – | – | – | – | Allow an admin to set person spend limits, or stop them |\n| `policy.read` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Read the model policies (organization, teams, coding agents) and test them for yourself |\n| `policy.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Set the organization's and the coding agents' model policies; test them for anyone |\n| `policy.manage_team` | ✓ | ✓ | ✓ | – | – | – | – | – | – | Set a team's model policy, and pause or limit its model traffic (team leads: their own teams and those under them; a policy only to narrow it, a control never an override) |\n| `repositories.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Link and unlink repositories through the Nexus GitHub App |\n| `chat_apps.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Bind a chat workspace (Slack) to the organization through the app's install, confirm it, list the bindings and unbind them |\n| `chat_apps.manage_team` | ✓ | ✓ | ✓ | – | – | – | – | – | – | Bind a chat channel (Slack) to a team, list the channel bindings, read a channel's effective settings and unbind it (team leads: the teams they lead and those under them) |\n| `chat_apps.runtime` | – | – | – | – | – | – | – | – | – | Read a chat workspace's binding and bot token; report its revocation; keep the agents service's own sealed state (/v1/agents/state; the agents service only) |\n| `teams.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Read teams; choose your own default team |\n| `teams.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Create, change, move and delete teams; add and remove members; import |\n| `spend.read_own` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Spend, analytics, agent sessions and spend limits: your own and your teams' (the organization's for owners and admins) |\n| `spend.read_all` | ✓ | ✓ | – | – | – | – | – | – | – | The whole organization's spend, analytics and agent sessions |\n| `spend.export` | ✓ | ✓ | – | – | – | – | – | – | – | Export the organization's spend calls, usage and agent sessions as CSV or JSON Lines, and the directory file that maps ids to names |\n| `products.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Run modules and read their reports; open and end agent sessions |\n| `routines.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Your own routines, such as a morning brief: create, read, pause, resume and delete them (/v1/routines; owners and admins also read, pause and delete others'); an agent link holds it only on its person's opt-in |\n| `wiki.run` | ✓ | – | – | – | – | – | – | – | – | Start a Nexus Wiki run (owners only until budgets exist; also the Wiki's run verb) |\n| `review.configure` | ✓ | – | – | – | – | – | – | – | – | Connect a repository to Nexus Review, change its review config, and watch it (owners only, as Nexus Review's connect and watch verbs) |\n| `agents.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | The agent gateway: Anthropic and OpenAI pass-through for nexus claude and nexus codex |\n| `agents.memory` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Your agent's memory: rows your agent seals and keeps for you, which only you and your own agent links read, write and delete (/v1/agents/memory); an agent link holds it only on its person's opt-in |\n| `agents.profiles` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Read your agents' profiles: your own personal agent and your organization's company agents (GET /v1/agents/profiles); an agent link holds it only on its person's opt-in |\n| `agents.profiles_manage` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Change agent profiles: your own personal agent, and as an owner or admin your organization's company agents (/v1/agents/profiles); no agent link holds it |\n| `projects.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Projects: list and read the projects you are in, create one, and as a project admin rename or archive it and change its repositories, members and secrets (/v1/projects; owners and admins are admins of every project); set your own secrets (/v1/secrets/me; values are write-only); read a project's setup and, as a project admin, save a new version (/v1/projects/{id}/setup); no agent link holds it |\n| `projects.org_secrets` | ✓ | ✓ | – | – | – | – | – | – | – | The organization's project secrets: list their names, set and delete them (/v1/secrets/org; values are write-only); no agent link holds it |\n| `models.use` | ✓ | ✓ | ✓ | ✓ | – | ✓ | – | ✓ | – | Model calls through /v1/chat/completions, and the models you may use (GET /v1/models) |\n| `chat.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Chat sessions: your own, private to you (Nexus UI's home, nexus chat, Ask your code) |\n| `chat.ask` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Ask your code alone: a question to the organization's Nexus Wiki in an ask-mode session of your own (POST /v1/chat/ask) and no other chat route; an agent link holds it only on its person's opt-in |\n| `chat.web` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Web search alone: a text question answered with the organization's web search and no other tool, in a chat session of your own (POST /v1/chat/web) and no other chat route; an agent link holds it only on its person's opt-in |\n| `artifacts.share` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Share your own chat sessions as artifacts (snapshots) with the organization, chosen teams or chosen people in it, or outside it (named people by email, or anyone with the link) as its settings allow; see and change who has them; revoke them (owners and admins: any of the organization's) |\n| `artifacts.read` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Artifacts shared with you (from other organizations too, by your verified email): list, read, download as Markdown, ask for access, and continue one in a new private chat when its author allows |\n| `artifacts.manage_external` | ✓ | ✓ | – | – | – | – | – | – | – | Everything the organization shared outside it: list it with open counts, requests and reports, and revoke in bulk |\n| `artifacts.manage_all` | ✓ | ✓ | – | – | – | – | – | – | – | Revoke any of the organization's artifacts and change who has them (their authors: their own, with artifacts.share) |\n| `skills.promote` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Ask to promote your own skill to a team you are in or to the organization; list your own promotion requests and withdraw a held one |\n| `skills.approve_team` | ✓ | ✓ | ✓ | – | – | – | – | – | – | Approve or refuse a promotion request to a team, and withdraw an approved version (team leads: their own teams and those under them; never your own request) |\n| `skills.approve_org` | ✓ | ✓ | – | – | – | – | – | – | – | Approve or refuse a promotion request to the organization, and withdraw an approved version (never your own request) |\n| `sessions.control` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Send and receive encrypted requests for your own computers and Code sessions from your trusted devices |\n| `synced_sessions.manage_policy` | ✓ | ✓ | – | – | – | – | – | – | – | Change the organization's content policy for synced sessions, and register or replace its recovery key's public half |\n| `synced_sessions.audit` | ✓ | ✓ | – | – | – | – | – | – | – | Read every member's synced sessions in the organization, each read audited, the copies locked for its recovery key, and which members lock for it (GET /v1/threads?scope=org, GET /v1/threads/{threadId}/org-keys, GET /v1/orgs/recovery-key/coverage) |\n| `connectors.use` | ✓ | ✓ | ✓ | ✓ | – | ✓ | – | ✓ | – | Connector reads and module writes with a standing Policy grant |\n| `connections.manage_own` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Connect, list and disconnect your own accounts at a connector's vendor (the organization's: owners and admins) |\n| `audit.read_own` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Audit events where you are the actor |\n| `audit.read_team` | ✓ | ✓ | ✓ | – | – | – | – | – | – | Audit events of the teams you lead and the teams under them |\n| `audit.read_all` | ✓ | ✓ | – | – | – | – | – | – | – | Every audit event of the organization |\n| `audit.export` | ✓ | ✓ | ✓ | – | – | – | – | – | – | Export audit events as CSV (within what you can read) |\n| `operator_grants.issue` | ✓ | ✓ | – | – | – | – | – | – | – | Ask for an operator grant on a customer's organization, with a reason, a list of actions and an expiry (a person with a platform role only) |\n| `operator_grants.read` | ✓ | ✓ | – | – | – | – | – | – | – | Read the operator grants on the organization (who holds each one, why, what it allows, when it ends) and revoke them |\n| `auth.device_approve` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Approve a `nexus auth login` code (in Nexus UI, or on Gateway's own `/device` page without it) |\n| `approvals.decide` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Confirm or deny, as yourself in Nexus, a connector write a chat agent asked for, and turn your own agents' writes on or off; an agent link never holds it |\n| `search.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Search what your role may read: your own chats, artifacts shared with or by you, people, teams, models and model policies (GET /v1/search) |\n| `notifications.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | The notification inbox: your own items, marked read or done, and the catalogue of kinds (GET /v1/notifications), and a question to the owners about a billing block (POST /v1/notifications/ask-owner) |\n| `growth.read` | ✓ | ✓ | – | – | – | – | – | – | – | Read the organization's activation and first values, and its members' paths to first value as counts per step (GET /v1/growth/activation, GET /v1/growth/paths) |\n| `diagnostics.report` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Send the app's own error and crash reports, which hold no content, to the Gateway's log (POST /v1/diagnostics/reports), its activity heartbeat (POST /v1/diagnostics/heartbeat) and the errors it caught, with no content (POST /v1/diagnostics/errors) and the artifact frames that failed to load (POST /v1/diagnostics/frame-failures) |\n| `feedback.send` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Send feedback, and the crash reports you chose to send, to Nexus's team in Slack (POST /v1/diagnostics/feedback) |\n| `referrals.read` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Your referral code and the people you referred (GET /v1/referrals) |\n| `cloud.machines.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Your own cloud machines on Nexus's provider account: create, wake, sleep, delete and connect to them; their compute is charged as cloud compute (/v1/cloud/machines) |\n| `cloud.sandboxes.use` | – | – | – | – | – | – | – | ✓ | – | Throwaway cloud sandboxes on Nexus's provider account for a module's untrusted commands: create, read, run commands in, upload to and delete them; Nexus Review's module key only; their compute is charged as cloud compute (/v1/cloud/sandboxes) |\n| `cloud.runs.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Start and read your own fix runs: Gateway fixes a GitHub issue in a throwaway cloud sandbox on Nexus's provider account and opens the pull request through your agents' writes; only an agent link starts one; the sandbox is charged as cloud compute (/v1/cloud/runs) |\n| `sessions.read` | ✓ | ✓ | ✓ | ✓ | – | ✓ | – | – | – | Read your own cloud sessions and their history (the /v1/sessions routes, when they ship); an agent link holds it only on its person's opt-in; a bot, its own worker sessions |\n| `sessions.start` | ✓ | ✓ | ✓ | ✓ | – | ✓ | – | – | – | Start cloud sessions as you, billed to you; an agent link that holds it also holds your cloud machines (cloud.machines.use), and only on its person's opt-in; a bot starts its own worker sessions, billed to the company, and holds no cloud machine |\n| `sessions.steer` | ✓ | ✓ | ✓ | ✓ | – | ✓ | – | – | – | Send messages to and stop your own cloud sessions (the /v1/sessions routes, when they ship); an agent link holds it only on its person's opt-in; a bot, its own worker sessions |\n| `apps.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Your own apps on Nexus's Vercel team: deploy a folder, read, delete and claim them to your own Vercel account; owners and admins reach every app of the organization (/v1/apps, a server setting) |\n| `accounts.mark` | ✓ | ✓ | – | – | – | – | – | – | – | Mark an organization or a person as Nexus's own: staff, test or demo (a person with a platform role only) |\n| `desktop.revoke` | ✓ | ✓ | – | – | – | – | – | – | – | Read and change the desktop app versions this Gateway refuses with 426 desktop_revoked, for every organization (a person with a platform role only) |\n| `staff.read` | ✓ | ✓ | – | – | – | – | – | – | – | Read every person's and organization's metadata and usage across organizations, audited (a person with a platform role who is one of Nexus's own people only) |\n| `staff.invites` | ✓ | ✓ | – | – | – | – | – | – | – | Make, list and revoke campaign codes for invite-only sign-up, audited (a person with a platform role who is one of Nexus's own people only) |\n\n## Operators\n\nA Nexus operator, a person with a platform role, reaches a customer's organization only under an operator grant (`POST /v1/operator-grants`: a reason, a list of actions and an expiry). The operator sends its own person token and the header `x-nexus-operator-grant: opg_…`. The request then runs in the customer's organization, and may do only the actions the grant names that an admin may do: the operator's own role in their organization adds nothing. No grant reaches the model and chat calls, the coding-agent gateway, the operator's own keys and tokens, or the organization switch. Before the request runs, Gateway writes `operator.request` in the customer's audit log (the operator's user id, the grant id, the method, the path and the action; never an email). If that write fails, the request is a 503 `operator_log_unavailable` and does not run. An unknown, expired or revoked grant, a grant held by another person, and a person whose platform role was revoked are all a 403 `operator_grant_invalid`. The header is a 400 with a module key, a service account key or Nexus UI's secret, and on a public endpoint. The customer's owners and admins read the grants (`GET /v1/operator-grants`) and revoke them (`DELETE /v1/operator-grants/{id}`).\n\n## Idempotency\n\nWrites and model calls accept an `Idempotency-Key` header (see the parameter); the `nexus` CLI sends one on every mutating command.\n\n## Rate limits\n\nEvery request the gateway authenticates (every operation but the `public` and `ui.session` ones) counts against its caller's limit, a fixed one-minute window. Its answer carries `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` (whole seconds until the window starts over); past the limit it is a 429 `rate_limit_error` that adds `Retry-After`."
+    "description": "The one Nexus API: Nexus Gateway's own endpoints plus every registered capability at /v1/{product}/{capability}/{verb}. This file holds Gateway's part; GET /v1/openapi.json serves it merged with each module's and connector's operations. MVP: not a stable contract yet.\n\n## Permissions\n\nEvery operation names the action it needs in `x-nexus-permission`; the router checks it before the handler runs. A lead is a member who leads at least one team. A service account's key (`nxsa_…`) holds the public endpoints only, until a Policy Engine statement admits it to more. An agent link's token (`nxo_…`) is no column: it holds what the person who linked it granted, cut down to that person's role now.\n\n| Action | Owner | Admin | Lead | Member | Service account | Bot | Sandbox | Module key | Signed out | Covers |\n| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | --- |\n| `public` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | Public: sign up, the API description, the device login, signed webhooks |\n| `ui.session` | – | – | – | – | – | – | – | – | – | Start a Nexus UI session (Nexus UI's server only, with its shared secret) |\n| `authenticated` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | Any valid credential: who it is, and nothing else (GET /v1/auth/whoami); an agent link and an operator hold it whatever their grant, and no grant names it |\n| `org.read` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Read the organization: who you are, its modules, provider keys (masked), linked repositories, the subscription, agent policy (deprecated alias) |\n| `org.create` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Create a company organization: you become its owner |\n| `org.settings` | ✓ | ✓ | – | – | – | – | – | – | – | Change the organization's settings: its name, slug and logo, how long chat messages are kept |\n| `org.transfer` | ✓ | – | – | – | – | – | – | – | – | Transfer ownership of the organization |\n| `org.delete` | ✓ | – | – | – | – | – | – | – | – | Delete the organization (no endpoint yet) |\n| `org.billing` | ✓ | – | – | – | – | – | – | – | – | Billing: the card on file, the monthly invoices, and the subscription's payer and billing contact |\n| `members.read` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | List the organization's members (spend only for owners, admins and yourself) |\n| `members.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Change a member's role, remove a member |\n| `members.invite` | ✓ | ✓ | – | – | – | – | – | – | – | Invite people by email |\n| `keys.manage_own` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Create, list and revoke your own API keys and tokens; sign out |\n| `account.delete` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Delete your own account from a sign-in, not an API key: your sign-in, your personal organization and your place in every organization (not while you own a company organization) |\n| `keys.manage_all` | ✓ | ✓ | – | – | – | – | – | – | – | List and revoke anyone's API keys and tokens |\n| `service_accounts.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Make, list and revoke the organization's service accounts; issue, rotate and revoke their keys |\n| `agent_links.manage_own` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Link an agent that acts for you; list and unlink your own agent links (anyone's: owners and admins) |\n| `provider_keys.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Add, replace, disable, enable and remove the organization's provider keys (BYOK) |\n| `budgets.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Set the organization's budget and each team's cap; set the default per person as an owner, and each person's limit as an owner or as an admin an owner allowed (budgets.delegate) |\n| `budgets.delegate` | ✓ | – | – | – | – | – | – | – | – | Allow an admin to set person spend limits, or stop them |\n| `policy.read` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Read the model policies (organization, teams, coding agents) and test them for yourself |\n| `policy.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Set the organization's and the coding agents' model policies; test them for anyone |\n| `policy.manage_team` | ✓ | ✓ | ✓ | – | – | – | – | – | – | Set a team's model policy, and pause or limit its model traffic (team leads: their own teams and those under them; a policy only to narrow it, a control never an override) |\n| `repositories.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Link and unlink repositories through the Nexus GitHub App |\n| `chat_apps.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Bind a chat workspace (Slack) to the organization through the app's install, confirm it, list the bindings and unbind them |\n| `chat_apps.manage_team` | ✓ | ✓ | ✓ | – | – | – | – | – | – | Bind a chat channel (Slack) to a team, list the channel bindings, read a channel's effective settings and unbind it (team leads: the teams they lead and those under them) |\n| `chat_apps.runtime` | – | – | – | – | – | – | – | – | – | Read a chat workspace's binding and bot token; report its revocation; keep the agents service's own sealed state (/v1/agents/state; the agents service only) |\n| `meetings.bot` | – | – | – | – | – | – | – | – | – | Run a meeting's bot: claim joins, report status, turns, participants, asks, controls and the end (the notetaker service only) |\n| `teams.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Read teams; choose your own default team |\n| `teams.manage` | ✓ | ✓ | – | – | – | – | – | – | – | Create, change, move and delete teams; add and remove members; import |\n| `spend.read_own` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Spend, analytics, agent sessions and spend limits: your own and your teams' (the organization's for owners and admins) |\n| `spend.read_all` | ✓ | ✓ | – | – | – | – | – | – | – | The whole organization's spend, analytics and agent sessions |\n| `spend.export` | ✓ | ✓ | – | – | – | – | – | – | – | Export the organization's spend calls, usage and agent sessions as CSV or JSON Lines, and the directory file that maps ids to names |\n| `products.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Run modules and read their reports; open and end agent sessions |\n| `routines.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Your own routines, such as a morning brief: create, read, pause, resume and delete them (/v1/routines; owners and admins also read, pause and delete others'); an agent link holds it only on its person's opt-in |\n| `wiki.run` | ✓ | – | – | – | – | – | – | – | – | Start a Nexus Wiki run (owners only until budgets exist; also the Wiki's run verb) |\n| `review.configure` | ✓ | – | – | – | – | – | – | – | – | Connect a repository to Nexus Review, change its review config, and watch it (owners only, as Nexus Review's connect and watch verbs) |\n| `agents.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | The agent gateway: Anthropic and OpenAI pass-through for nexus claude and nexus codex |\n| `agents.memory` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Your agent's memory: rows your agent seals and keeps for you, which only you and your own agent links read, write and delete (/v1/agents/memory); an agent link holds it only on its person's opt-in |\n| `agents.profiles` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Read your agents' profiles: your own personal agent and your organization's company agents (GET /v1/agents/profiles); an agent link holds it only on its person's opt-in |\n| `agents.profiles_manage` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Change agent profiles: your own personal agent, and as an owner or admin your organization's company agents (/v1/agents/profiles); no agent link holds it |\n| `projects.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Projects: list and read the projects you are in, create one, and as a project admin rename or archive it and change its repositories, members and secrets (/v1/projects; owners and admins are admins of every project); set your own secrets (/v1/secrets/me; values are write-only); read a project's setup and, as a project admin, save a new version (/v1/projects/{id}/setup); no agent link holds it |\n| `projects.org_secrets` | ✓ | ✓ | – | – | – | – | – | – | – | The organization's project secrets: list their names, set and delete them (/v1/secrets/org; values are write-only); no agent link holds it |\n| `models.use` | ✓ | ✓ | ✓ | ✓ | – | ✓ | – | ✓ | – | Model calls through /v1/chat/completions, and the models you may use (GET /v1/models) |\n| `chat.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Chat sessions: your own, private to you (Nexus UI's home, nexus chat, Ask your code) |\n| `chat.ask` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Ask your code alone: a question to the organization's Nexus Wiki in an ask-mode session of your own (POST /v1/chat/ask) and no other chat route; an agent link holds it only on its person's opt-in |\n| `chat.web` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Web search alone: a text question answered with the organization's web search and no other tool, in a chat session of your own (POST /v1/chat/web) and no other chat route; an agent link holds it only on its person's opt-in |\n| `artifacts.share` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Share your own chat sessions as artifacts (snapshots) with the organization, chosen teams or chosen people in it, or outside it (named people by email, or anyone with the link) as its settings allow; see and change who has them; revoke them (owners and admins: any of the organization's) |\n| `artifacts.read` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Artifacts shared with you (from other organizations too, by your verified email): list, read, download as Markdown, ask for access, and continue one in a new private chat when its author allows |\n| `artifacts.manage_external` | ✓ | ✓ | – | – | – | – | – | – | – | Everything the organization shared outside it: list it with open counts, requests and reports, and revoke in bulk |\n| `artifacts.manage_all` | ✓ | ✓ | – | – | – | – | – | – | – | Revoke any of the organization's artifacts and change who has them (their authors: their own, with artifacts.share) |\n| `skills.promote` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Ask to promote your own skill to a team you are in or to the organization; list your own promotion requests and withdraw a held one |\n| `skills.approve_team` | ✓ | ✓ | ✓ | – | – | – | – | – | – | Approve or refuse a promotion request to a team, and withdraw an approved version (team leads: their own teams and those under them; never your own request) |\n| `skills.approve_org` | ✓ | ✓ | – | – | – | – | – | – | – | Approve or refuse a promotion request to the organization, and withdraw an approved version (never your own request) |\n| `sessions.control` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Send and receive encrypted requests for your own computers and Code sessions from your trusted devices |\n| `synced_sessions.manage_policy` | ✓ | ✓ | – | – | – | – | – | – | – | Change the organization's content policy for synced sessions, and register or replace its recovery key's public half |\n| `synced_sessions.audit` | ✓ | ✓ | – | – | – | – | – | – | – | Read every member's synced sessions in the organization, each read audited, the copies locked for its recovery key, and which members lock for it (GET /v1/threads?scope=org, GET /v1/threads/{threadId}/org-keys, GET /v1/orgs/recovery-key/coverage) |\n| `connectors.use` | ✓ | ✓ | ✓ | ✓ | – | ✓ | – | ✓ | – | Connector reads and module writes with a standing Policy grant |\n| `connections.manage_own` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Connect, list and disconnect your own accounts at a connector's vendor (the organization's: owners and admins) |\n| `audit.read_own` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Audit events where you are the actor |\n| `audit.read_team` | ✓ | ✓ | ✓ | – | – | – | – | – | – | Audit events of the teams you lead and the teams under them |\n| `audit.read_all` | ✓ | ✓ | – | – | – | – | – | – | – | Every audit event of the organization |\n| `audit.export` | ✓ | ✓ | ✓ | – | – | – | – | – | – | Export audit events as CSV (within what you can read) |\n| `operator_grants.issue` | ✓ | ✓ | – | – | – | – | – | – | – | Ask for an operator grant on a customer's organization, with a reason, a list of actions and an expiry (a person with a platform role only) |\n| `operator_grants.read` | ✓ | ✓ | – | – | – | – | – | – | – | Read the operator grants on the organization (who holds each one, why, what it allows, when it ends) and revoke them |\n| `auth.device_approve` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Approve a `nexus auth login` code (in Nexus UI, or on Gateway's own `/device` page without it) |\n| `approvals.decide` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Confirm or deny, as yourself in Nexus, a connector write a chat agent asked for, and turn your own agents' writes on or off; an agent link never holds it |\n| `search.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Search what your role may read: your own chats, artifacts shared with or by you, people, teams, models and model policies (GET /v1/search) |\n| `notifications.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | The notification inbox: your own items, marked read or done, and the catalogue of kinds (GET /v1/notifications), and a question to the owners about a billing block (POST /v1/notifications/ask-owner) |\n| `growth.read` | ✓ | ✓ | – | – | – | – | – | – | – | Read the organization's activation and first values, and its members' paths to first value as counts per step (GET /v1/growth/activation, GET /v1/growth/paths) |\n| `diagnostics.report` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Send the app's own error and crash reports, which hold no content, to the Gateway's log (POST /v1/diagnostics/reports), its activity heartbeat (POST /v1/diagnostics/heartbeat) and the errors it caught, with no content (POST /v1/diagnostics/errors) and the artifact frames that failed to load (POST /v1/diagnostics/frame-failures) |\n| `feedback.send` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Send feedback, and the crash reports you chose to send, to Nexus's team in Slack (POST /v1/diagnostics/feedback) |\n| `referrals.read` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Your referral code and the people you referred (GET /v1/referrals) |\n| `cloud.machines.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Your own cloud machines on Nexus's provider account: create, wake, sleep, delete and connect to them; their compute is charged as cloud compute (/v1/cloud/machines) |\n| `cloud.sandboxes.use` | – | – | – | – | – | – | – | ✓ | – | Throwaway cloud sandboxes on Nexus's provider account for a module's untrusted commands: create, read, run commands in, upload to and delete them; Nexus Review's module key only; their compute is charged as cloud compute (/v1/cloud/sandboxes) |\n| `cloud.runs.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Start and read your own fix runs: Gateway fixes a GitHub issue in a throwaway cloud sandbox on Nexus's provider account and opens the pull request through your agents' writes; only an agent link starts one; the sandbox is charged as cloud compute (/v1/cloud/runs) |\n| `sessions.read` | ✓ | ✓ | ✓ | ✓ | – | ✓ | – | – | – | Read your own cloud sessions and their history (the /v1/sessions routes, when they ship); an agent link holds it only on its person's opt-in; a bot, its own worker sessions |\n| `sessions.start` | ✓ | ✓ | ✓ | ✓ | – | ✓ | – | – | – | Start cloud sessions as you, billed to you; an agent link that holds it also holds your cloud machines (cloud.machines.use), and only on its person's opt-in; a bot starts its own worker sessions, billed to the company, and holds no cloud machine |\n| `sessions.steer` | ✓ | ✓ | ✓ | ✓ | – | ✓ | – | – | – | Send messages to and stop your own cloud sessions (the /v1/sessions routes, when they ship); an agent link holds it only on its person's opt-in; a bot, its own worker sessions |\n| `apps.use` | ✓ | ✓ | ✓ | ✓ | – | – | – | – | – | Your own apps on Nexus's Vercel team: deploy a folder, read, delete and claim them to your own Vercel account; owners and admins reach every app of the organization (/v1/apps, a server setting) |\n| `accounts.mark` | ✓ | ✓ | – | – | – | – | – | – | – | Mark an organization or a person as Nexus's own: staff, test or demo (a person with a platform role only) |\n| `desktop.revoke` | ✓ | ✓ | – | – | – | – | – | – | – | Read and change the desktop app versions this Gateway refuses with 426 desktop_revoked, for every organization (a person with a platform role only) |\n| `staff.read` | ✓ | ✓ | – | – | – | – | – | – | – | Read every person's and organization's metadata and usage across organizations, audited (a person with a platform role who is one of Nexus's own people only) |\n| `staff.invites` | ✓ | ✓ | – | – | – | – | – | – | – | Make, list and revoke campaign codes for invite-only sign-up, audited (a person with a platform role who is one of Nexus's own people only) |\n\n## Operators\n\nA Nexus operator, a person with a platform role, reaches a customer's organization only under an operator grant (`POST /v1/operator-grants`: a reason, a list of actions and an expiry). The operator sends its own person token and the header `x-nexus-operator-grant: opg_…`. The request then runs in the customer's organization, and may do only the actions the grant names that an admin may do: the operator's own role in their organization adds nothing. No grant reaches the model and chat calls, the coding-agent gateway, the operator's own keys and tokens, or the organization switch. Before the request runs, Gateway writes `operator.request` in the customer's audit log (the operator's user id, the grant id, the method, the path and the action; never an email). If that write fails, the request is a 503 `operator_log_unavailable` and does not run. An unknown, expired or revoked grant, a grant held by another person, and a person whose platform role was revoked are all a 403 `operator_grant_invalid`. The header is a 400 with a module key, a service account key or Nexus UI's secret, and on a public endpoint. The customer's owners and admins read the grants (`GET /v1/operator-grants`) and revoke them (`DELETE /v1/operator-grants/{id}`).\n\n## Idempotency\n\nWrites and model calls accept an `Idempotency-Key` header (see the parameter); the `nexus` CLI sends one on every mutating command.\n\n## Rate limits\n\nEvery request the gateway authenticates (every operation but the `public` and `ui.session` ones) counts against its caller's limit, a fixed one-minute window. Its answer carries `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` (whole seconds until the window starts over); past the limit it is a 429 `rate_limit_error` that adds `Retry-After`."
   },
   "servers": [
     {
@@ -4619,7 +4619,7 @@
           "Nexus Gateway › Cloud machines"
         ],
         "operationId": "createCloudMachine",
-        "summary": "Create the cloud machine of a desktop session. Send `sessionId` and the session's `title`: a create for a session that has a live machine returns that machine. Nexus names and sizes every machine, so `name` and `size` are read and ignored. The machine starts from Nexus's image, with its own Nexus token in `~/.nexus/host/credentials`; deleting the machine revokes that token. Send an `Idempotency-Key`: the machine's id is derived from it, so a resend names the machine the first send made, and finishes it when the provider's answer was lost. A machine that cannot start now waits in the queue (202, state `queued`): Gateway runs its most machines, the person runs their share, the person started 20 machines and gets one more every 5 minutes, or the provider is at its limits. The meter starts the queue oldest first. A person asks for at most 200 starts (creates and wakes) in a UTC day, and an organization's people 500 together: one more answers 429 `cloud_daily_starts` until 00:00 UTC (`Retry-After`). An organization with only the free start is on the trial: it runs one machine at a time, and all trial organizations together a few. A trial machine never waits in the queue: one more answers 429 `cloud_trial_limit` or `cloud_trial_busy` (`Retry-After`), which name Billing. Credits, a card or a contract lift the trial. A person keeps at most 50 machines, asleep or not: one more answers 429 `cloud_machine_limit`. Read the queued machine (GET) while you wait: one nobody read for 10 minutes ends, `failed`. Its running time is charged as cloud compute from its start.",
+        "summary": "Create the cloud machine of a desktop session. Send `sessionId` and the session's `title`: a create for a session that has a live machine returns that machine. Nexus names and sizes every machine, so `name` and `size` are read and ignored. The machine starts from Nexus's image, with its own Nexus token in `~/.nexus/host/credentials`; deleting the machine revokes that token. Send an `Idempotency-Key`: the machine's id is derived from it, so a resend names the machine the first send made, and finishes it when the provider's answer was lost. A paid machine waits in the queue (202, state `queued`) when a running limit applies. Gateway checks the global limit, the organization's a server setting and the person's a server setting. Provider limits and start pacing can also delay a start. Each person gets 20 starts, then one more every 5 minutes. The meter starts the oldest eligible request first. A person asks for at most 200 starts (creates and wakes) in a UTC day, and an organization's people 500 together: one more answers 429 `cloud_daily_starts` until 00:00 UTC (`Retry-After`). An organization with only the free start is on the trial: it runs one machine at a time, and all trial organizations together a few. A trial machine never waits in the queue: one more answers 429 `cloud_trial_limit` or `cloud_trial_busy` (`Retry-After`), which name Billing. Credits, a card or a contract lift the trial. A person keeps at most 50 machines, asleep or not: one more answers 429 `cloud_machine_limit`. Read the queued machine (GET) while you wait: one nobody read for 10 minutes ends, `failed`. Its running time is charged as cloud compute from its start.",
         "parameters": [
           {
             "name": "x-nexus-github-token",
@@ -5161,7 +5161,7 @@
           "Nexus Gateway › Cloud machines"
         ],
         "operationId": "wakeCloudMachine",
-        "summary": "Wake your machine from its saved disk. Its address and host key change: ask for access again. Its running time is charged from now. When Gateway runs its most machines, the person woke 20 machines and gets one more wake a minute, or the provider is at its limits, the wake waits in the queue (202, state `queued`); the meter starts it in turn. A wake counts toward the day's starts: past them it answers 429 `cloud_daily_starts`. An organization with only the free start is on the trial: it runs one machine at a time, and all trial organizations together a few. A trial machine never waits in the queue: one more answers 429 `cloud_trial_limit` or `cloud_trial_busy` (`Retry-After`), which name Billing. Credits, a card or a contract lift the trial. A trial machine sleeps 2 hours after its wake (`max_run`). A run that stops in its first minute is charged a minute.",
+        "summary": "Wake your machine from its saved disk. Its address and host key change: ask for access again. Its running time is charged from now. A paid wake waits in the queue (202, state `queued`) when a running limit applies. Gateway checks the global limit, the organization's a server setting and the person's a server setting. Provider limits and wake pacing can also delay a wake. Each person gets 20 wakes, then one more each minute. The meter starts the oldest eligible request first. A wake counts toward the day's starts: past them it answers 429 `cloud_daily_starts`. An organization with only the free start is on the trial: it runs one machine at a time, and all trial organizations together a few. A trial machine never waits in the queue: one more answers 429 `cloud_trial_limit` or `cloud_trial_busy` (`Retry-After`), which name Billing. Credits, a card or a contract lift the trial. A trial machine sleeps 2 hours after its wake (`max_run`). A run that stops in its first minute is charged a minute.",
         "parameters": [
           {
             "name": "id",
@@ -5298,7 +5298,7 @@
           "Nexus Gateway › Cloud machines"
         ],
         "operationId": "reportCloudMachineActivity",
-        "summary": "A cloud machine's heartbeat, sent by its host (`nexus-host`) every minute with the machine's own Nexus token (the one in `~/.nexus/host/credentials`): whether its agent works, since when it is idle, the person's last interaction and the kernel's out-of-memory kill count. Gateway stores the last report. A time after now is taken as now. The report never extends the machine's longest run (a server setting, from the person's last create, wake or access). Gateway puts the machine to sleep (`idle`), keeping its disk, when its agent was idle for its organization's `cloudIdleMinutes` (5 by default), counted from the later of the agent's finish and the machine's last create, wake or access, and never while its agent works. The person's interactions do not keep it up. A machine whose host sends no report for 15 minutes (or never sent one) sleeps 20 minutes after its last interaction, create, wake or access. A rise in the out-of-memory count restarts the machine one size bigger, up to `large` (`resize`).",
+        "summary": "A cloud machine's heartbeat, sent by its host (`nexus-host`) every minute with the machine's own Nexus token (the one in `~/.nexus/host/credentials`): whether its agent works, since when it is idle, the person's last interaction and the kernel's out-of-memory kill count. Gateway stores the last report. A time after now is taken as now. The report never extends the machine's longest run (a server setting, from the person's last create, wake or access). Gateway puts the machine to sleep (`idle`), keeping its disk, when its agent was idle for its organization's `cloudIdleMinutes` (5 by default), counted from the later of the agent's finish and the machine's last create, wake or access, and never while its agent works. The person's interactions do not keep it up. A machine whose host sends no report for 15 minutes (or never sent one) sleeps 20 minutes after its last interaction, create, wake or access. A rise in the out-of-memory count restarts the machine one size bigger, up to `large` (`resize`). `nextRunAt` says when the machine's next scheduled run is due: when the machine sleeps then, Gateway wakes it about two minutes before, once for each due time and at most once in 10 minutes. That wake is its person's: the same budget, daily starts, trial and queue apply.",
         "parameters": [
           {
             "name": "id",
@@ -5333,7 +5333,7 @@
             }
           },
           "400": {
-            "description": "The body is not `{ busy, agentIdleSince, interactedAt, oomKills }`, or a time is not RFC 3339 (`invalid_time`)."
+            "description": "The body is not `{ busy, agentIdleSince, interactedAt, oomKills, nextRunAt }`, or a time is not RFC 3339 or `nextRunAt` is more than 8 days from now (`invalid_time`)."
           },
           "403": {
             "description": "The caller's token is not this machine's own (`not_machine_token`): only the machine reports its activity."
@@ -6519,7 +6519,7 @@
             }
           },
           "400": {
-            "description": "A field is wrong: `invalid_repo` (not GitHub `owner/name`), `agent_retired` (the agent is retired), `invalid_agent` (not an agent this Gateway runs in cloud sessions), `invalid_model`, `model_required` (no agent and no model), `unknown_model`, `model_coming_soon` or `unsupported_cloud_model` (no cloud agent runs the model), `agent_model_mismatch` (the model runs on another agent; `error.nexus` names `agent`, `model` and `modelAgent`), `invalid_permission_mode`, `permission_mode_above_parent` (a session-started child names a mode above its parent's; `error.nexus.permissionMode` names the highest it may), `invalid_effort`, `start_options_need_cloud`, `invalid_prompt`, `invalid_started_by`, `idempotency_key_required`, or `project_id_unsupported` (project starts are disabled). With `location: local`: `invalid_location`, `device_needs_local`, `invalid_device`, `device_unavailable` (the device is not one of your computers that runs local sessions) or `ambiguous_local_device` (several computers online, no default and no tree computer; `error.nexus.computers` lists them as `{ id, name, online }`).",
+            "description": "A field is wrong: `invalid_repo` (not GitHub `owner/name`), `agent_retired` (the agent is retired), `invalid_agent` (not an agent this Gateway runs in cloud sessions), `invalid_model`, `model_required` (no agent and no model), `unknown_model`, `model_coming_soon` or `unsupported_cloud_model` (no cloud agent runs the model), `agent_model_mismatch` (the model runs on another agent; `error.nexus` names `agent`, `model` and `modelAgent`), `invalid_permission_mode`, `permission_mode_above_parent` (a session-started child names a mode above its parent's; `error.nexus.permissionMode` names the highest it may), `invalid_effort`, `invalid_host_version`, `start_options_need_cloud`, `invalid_prompt`, `invalid_started_by`, `idempotency_key_required`, or `project_id_unsupported` (project starts are disabled). A public rerun refuses a forwarded GitHub token (`github_token_not_allowed`) or mismatched or unsafe keys (`invalid_idempotency_key`). With `location: local`: `invalid_location`, `device_needs_local`, `invalid_device`, `device_unavailable` (the device is not one of your computers that runs local sessions) or `ambiguous_local_device` (several computers online, no default and no tree computer; `error.nexus.computers` lists them as `{ id, name, online }`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -6559,7 +6559,7 @@
             }
           },
           "404": {
-            "description": "a server setting is off. This also covers a missing project, team, or related resource.",
+            "description": "a server setting is off, or the public coding session link is invalid, revoked, expired or not public (`artifact_not_found`). This also covers a missing project, team, or related resource.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6579,7 +6579,7 @@
             }
           },
           "409": {
-            "description": "No `x-nexus-github-token` header and no `github` connection of your own (`github_connection_required`, with `error.nexus.connect` set to `github`): connect your GitHub account, then start again. Or the machine may not set the repository up (`repo_setup_unavailable`): you cannot read it, or the organization's Nexus GitHub App does not reach it. With `location: local`: `local_host_asleep` (the picked computer is asleep or offline; `error.nexus` names `computerId` and `name`, or lists `computers` when none is awake) or `no_local_computer` (none of your computers runs local sessions yet).",
+            "description": "The reviewed public session changed (`public_session_changed`): read it again and review the new prompt and model. No `x-nexus-github-token` header and no `github` connection of your own (`github_connection_required`, with `error.nexus.connect` set to `github`): connect your GitHub account, then start again. Or the machine may not set the repository up (`repo_setup_unavailable`): you cannot read it, or the organization's Nexus GitHub App does not reach it. With `location: local`: `local_host_asleep` (the picked computer is asleep or offline; `error.nexus` names `computerId` and `name`, or lists `computers` when none is awake) or `no_local_computer` (none of your computers runs local sessions yet).",
             "content": {
               "application/json": {
                 "schema": {
@@ -6702,11 +6702,13 @@
             "credential_conflict": "The request supplies conflicting credentials.",
             "device_needs_local": "A computer can be selected only for a local session.",
             "device_unavailable": "The selected computer cannot run this person's local sessions.",
+            "github_token_not_allowed": "A public session rerun uses the caller's own GitHub connection, not a forwarded token.",
             "idempotency_key_required": "The session start has no usable key.",
             "incomplete_identity_headers": "Required identity headers are missing.",
             "invalid_agent": "The selected agent cannot run in this environment.",
             "invalid_device": "The computer identifier is invalid.",
             "invalid_effort": "The request names an unsupported effort level.",
+            "invalid_host_version": "The host version is not a version.",
             "invalid_idempotency_key": "The request key is malformed.",
             "invalid_location": "The location must be cloud or local.",
             "invalid_model": "The model name is invalid.",
@@ -6764,11 +6766,12 @@
             "not_in_team": "The caller is not a member of the team named for this start.",
             "operator_grant_invalid": "The operator grant is invalid or expired.",
             "operator_scope": "The operator grant does not admit this start.",
-            "person_only": "Delegated agent links and third-party app credentials cannot start a session with full access.",
+            "person_only": "Delegated agent links and third-party app credentials cannot start a session with full access. A public rerun requires a Nexus UI member.",
             "personal_connectors_blocked": "The organization blocks personal connections.",
             "role_required": "The caller's role does not admit cloud starts."
           },
           "404": {
+            "artifact_not_found": "The public coding session link is invalid, revoked, expired or not public.",
             "not_found": "The route or related resource is unavailable.",
             "project_not_found": "The project is gone or the caller cannot read it.",
             "unknown_team": "The named team does not exist in this organization."
@@ -6792,6 +6795,7 @@
             "no_runner_provider": "The organization requires its own cloud and has no runner provider.",
             "project_archived": "The project is archived.",
             "project_has_no_repos": "The project has no eligible GitHub repository.",
+            "public_session_changed": "The public session changed after review; read it again and review the new prompt and model.",
             "repo_setup_unavailable": "Gateway could not confirm repository access for the person and the GitHub App.",
             "runner_egress_unsupported": "The organization's runner cannot enforce the required network rules.",
             "snapshot_data_expired": "The provider no longer has the machine's saved disk.",
@@ -16009,6 +16013,222 @@
         "x-nexus-permission": "members.read"
       }
     },
+    "/v1/orgs/seats": {
+      "get": {
+        "tags": [
+          "Nexus Gateway › Orgs"
+        ],
+        "operationId": "listSeats",
+        "summary": "The organization's seats (anyone in it): `limit` and `free` (null when every member holds a seat), `assigned`, `pending` (seats that pending invitations and pending team memberships hold), `canBuy`, `max` (the most seats a purchase may reach, null when `canBuy` is false), and each member with `holdsSeat`. A member without a seat waits for one; a seat that frees up goes to the member who waited longest.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeatsView"
+                },
+                "example": {
+                  "limit": 3,
+                  "source": "stripe",
+                  "assigned": 2,
+                  "free": 1,
+                  "pending": 1,
+                  "max": 3,
+                  "canBuy": true,
+                  "members": [
+                    {
+                      "userId": "usr_ana",
+                      "email": "ana@acme.test",
+                      "name": "Ana",
+                      "role": "owner",
+                      "joinedAt": "2026-12-01T10:00:00.000Z",
+                      "holdsSeat": true,
+                      "assignedAt": "2026-12-01T10:00:00.000Z",
+                      "assignedBy": null
+                    },
+                    {
+                      "userId": "usr_bo",
+                      "email": "bo@acme.test",
+                      "name": "Bo",
+                      "role": "member",
+                      "joinedAt": "2026-12-02T10:00:00.000Z",
+                      "holdsSeat": true,
+                      "assignedAt": "2026-12-02T10:00:00.000Z",
+                      "assignedBy": "usr_ana"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "members.read"
+      }
+    },
+    "/v1/orgs/seats/{userId}": {
+      "put": {
+        "tags": [
+          "Nexus Gateway › Orgs"
+        ],
+        "operationId": "assignSeat",
+        "summary": "Give a member a free seat (owners and admins). A member who holds one keeps it. 404 `not_a_member`; 409 `no_free_seat` when every seat is held, `no_seat_limit` when every member holds a seat.",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "userId",
+                    "assignedAt"
+                  ],
+                  "properties": {
+                    "userId": {
+                      "type": "string"
+                    },
+                    "assignedAt": {
+                      "type": "string"
+                    },
+                    "assignedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of this organization (`not_a_member`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Every seat is held (`no_free_seat`), or the organization has no seat limit (`no_seat_limit`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "members.manage"
+      },
+      "delete": {
+        "tags": [
+          "Nexus Gateway › Orgs"
+        ],
+        "operationId": "unassignSeat",
+        "summary": "Take a member's seat back (owners and admins). They stay a member and wait for a seat. 404 `no_seat` when they hold none.",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "userId",
+                    "unassigned"
+                  ],
+                  "properties": {
+                    "userId": {
+                      "type": "string"
+                    },
+                    "unassigned": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "They hold no seat (`no_seat`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "members.manage"
+      }
+    },
     "/v1/orgs/invitations": {
       "get": {
         "tags": [
@@ -16144,6 +16364,11 @@
                   "expect": {
                     "type": "integer",
                     "description": "Required to send more than one invitation: how many you confirmed."
+                  },
+                  "addSeats": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Buy the seats the invitations need (`seats.needed` of a dry run) on the per-seat plan, prorated and at once, before sending. Needs an owner or a billing manager."
                   }
                 }
               }
@@ -16152,7 +16377,7 @@
         },
         "responses": {
           "200": {
-            "description": "OK",
+            "description": "OK. In an organization whose seats have a limit, a dry run also names `seats`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16177,6 +16402,57 @@
                   "counts": {
                     "sent": 1,
                     "already_member": 1
+                  }
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "The seat purchase of `addSeats: true` failed (`payment_failed`); nothing was sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`addSeats: true` from someone who is neither an owner nor a billing manager (`seats_need_billing`); nothing was sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "message": "adding seats needs an owner or a billing manager; ask one to add seats",
+                    "type": "permission_error",
+                    "code": "seats_need_billing"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The invitations need more seats than are available and the send did not buy them (`no_free_seat`): no `addSeats`, or the seats cannot be bought. `error.nexus` is a `SeatNumbers`. Nothing was sent. Also `count_changed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "message": "this organization needs 2 more seats; ask its owner to add them",
+                    "type": "invalid_request_error",
+                    "code": "no_free_seat",
+                    "nexus": {
+                      "needed": 2,
+                      "free": 1,
+                      "pending": 1,
+                      "available": 0,
+                      "canBuy": true
+                    }
                   }
                 }
               }
@@ -22770,7 +23046,7 @@
           "Nexus Gateway › Analytics"
         ],
         "operationId": "getAgentSessionStats",
-        "summary": "Agent session statistics: the agent sessions started on each UTC day of a range (inclusive; at most 366), with their outcomes and approximate median and p90 durations, grouped by day, agent, route or person. A session counts on the day it started. Days are kept 367 days, past the 500 newest sessions an organization keeps. Owners and admins see the organization; members only themselves.",
+        "summary": "Agent session statistics: the agent sessions started on each UTC day of a range (inclusive; at most 366), with their outcomes and approximate median and p90 durations, grouped by day, agent, route, person or location. A session counts on the day it started. Days are kept 367 days, past the 500 newest sessions an organization keeps. Owners and admins see the organization; members only themselves.",
         "parameters": [
           {
             "name": "from",
@@ -22796,14 +23072,15 @@
             "name": "groupBy",
             "in": "query",
             "required": false,
-            "description": "day (default), agent, via or person",
+            "description": "day (default), agent, via, person or location. location groups by where the sessions ran: local, cloud or unknown. unknown = sessions started that day minus the located ones; days before the location rows count as unknown.",
             "schema": {
               "type": "string",
               "enum": [
                 "day",
                 "agent",
                 "via",
-                "person"
+                "person",
+                "location"
               ],
               "default": "day"
             }
@@ -26266,7 +26543,7 @@
           "Nexus Gateway › Meetings"
         ],
         "operationId": "getMeetingsPolicy",
-        "summary": "The Meetings section of Policies: whether the organization's members may take meeting notes, and whether the app asks before a meeting with outside invitees. The defaults while nobody chose (`default: true`).",
+        "summary": "The Meetings section of Policies, for the organization or one team: whether its people may take meeting notes, whether Nexus may join meetings with outside guests, and whether the app asks before a meeting with outside invitees. The defaults while nobody chose (`default: true`).",
         "description": "Every member reads it (`policy.read`), as the Bots policy. The person only: an agent link, a service account or a module key gets 403 (`role_required` or `person_required`).",
         "responses": {
           "200": {
@@ -26321,9 +26598,29 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "No such team in your organization (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
-        "x-nexus-permission": "policy.read"
+        "x-nexus-permission": "policy.read",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A team of your organization, by slug or id: that team's policy. Absent: the organization's."
+          }
+        ]
       },
       "put": {
         "tags": [
@@ -26354,7 +26651,7 @@
             }
           },
           "400": {
-            "description": "Not `{ enabled?, askBeforeExternals? }` (`meeting_invalid`).",
+            "description": "Not `{ enabled?, externalGuests?, askBeforeExternals? }` (`meeting_invalid`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -26405,9 +26702,29 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": "No such team in your organization (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
-        "x-nexus-permission": "policy.manage"
+        "x-nexus-permission": "policy.manage",
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "A team of your organization, by slug or id: that team's policy. Absent: the organization's."
+          }
+        ]
       }
     },
     "/v1/chat/web": {
@@ -37652,6 +37969,139 @@
         "x-nexus-permission": "org.billing"
       }
     },
+    "/v1/billing/seats": {
+      "post": {
+        "tags": [
+          "Nexus Gateway › Orgs"
+        ],
+        "operationId": "changeSeats",
+        "summary": "Change the seat count of the organization's per-seat plan (owners and billing managers). Body: `seats` and `dryRun`. More seats apply now: Stripe prorates them and invoices the difference at once, and the seats free up at once, going first to members who wait for one, oldest join first. Fewer seats apply at the period's end, never fewer than the seats assigned (`seats_assigned`). The most is max(the plan's least seats, members + pending invitations), `max` on `GET /v1/orgs/seats`; more is 400 `too_many_seats`. `dryRun: true` answers `when`, `at` and `amountDueUsd` and changes nothing. The Idempotency-Key header keys the Stripe call.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "seats"
+                ],
+                "properties": {
+                  "seats": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "dryRun": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanChange"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a whole number, or the plan has no seats (`invalid_seats`); fewer than the seats assigned (`seats_assigned`); more than the most (`too_many_seats`, `error.nexus` is `{max}`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "message": "the teams_pro plan takes at most 5 seats now: one for each member and each pending invitation; invite people to add seats",
+                    "type": "invalid_request_error",
+                    "code": "too_many_seats",
+                    "nexus": {
+                      "max": 5
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Stripe could not take the payment (`payment_failed`); nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Neither an owner nor a billing manager (`permission_error`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No paid plan (`no_plan`), or the plan is ending (`plan_ending`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "502": {
+            "description": "Stripe refused the call or did not answer (`stripe_error`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stripe or a server setting is not configured (`not_configured`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "org.billing"
+      }
+    },
     "/v1/billing/plans": {
       "get": {
         "tags": [
@@ -37741,7 +38191,7 @@
             }
           },
           "400": {
-            "description": "An unknown plan or interval, seats out of range, a plan for the other kind of organization, or the plan the organization is on",
+            "description": "An unknown plan or interval, seats out of range, a plan for the other kind of organization, or the plan the organization is on. More seats on a per-seat plan than max(its least seats, members + pending invitations) is `too_many_seats`, with `error.nexus.max`",
             "content": {
               "application/json": {
                 "schema": {
@@ -41752,7 +42202,7 @@
             }
           },
           "409": {
-            "description": "Your organization runs its machines on Nexus Cloud only, so no `byoc` runner is usable (`runner_not_allowed`)",
+            "description": "Your organization runs its machines on Nexus Cloud only, so no `byoc` runner is usable (`runner_not_allowed`). A bot you see has this name already, compared trimmed and without case (`bot_name_taken`): your own and the company's for a personal bot, the company's for a company bot",
             "content": {
               "application/json": {
                 "schema": {
@@ -41925,7 +42375,7 @@
             }
           },
           "409": {
-            "description": "Nexus can't be renamed (`nexus_bot`). `paused: false` can't lift a system pause (`bot_system_pause`). A `runnerId` while your organization runs on Nexus Cloud only is `runner_not_allowed`.",
+            "description": "Nexus can't be renamed (`nexus_bot`). `paused: false` can't lift a system pause (`bot_system_pause`). A `runnerId` while your organization runs on Nexus Cloud only is `runner_not_allowed`. A new `name` another bot you see has already is `bot_name_taken`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -41942,7 +42392,7 @@
           "Nexus Gateway › Bots"
         ],
         "operationId": "deleteBot",
-        "summary": "Delete a custom bot, with its triggers. Nexus can't be deleted (409 `nexus_bot`): pause it instead. Behind a server setting (off by default): off, the route is not mounted and answers 404 as an unknown path does, and GET /v1/openapi.json leaves it out. Its `time` triggers' schedules go with it.",
+        "summary": "Delete a custom bot, with its triggers. Nexus can't be deleted (409 `nexus_bot`): pause it instead. Behind a server setting (off by default): off, the route is not mounted and answers 404 as an unknown path does, and GET /v1/openapi.json leaves it out. Its `time` triggers' schedules go with it. Its runs that are not final (`queued`, `running`, `needs_decision`) are cancelled, and each run's session and open workers get a stop.",
         "parameters": [
           {
             "name": "id",
@@ -42378,6 +42828,110 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "This server does not start cloud bots' runs (`bot_runs_off`), so nothing was queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "routines.use"
+      }
+    },
+    "/v1/bots/{id}/runs/{runId}/cancel": {
+      "post": {
+        "tags": [
+          "Nexus Gateway › Bots"
+        ],
+        "operationId": "cancelBotRun",
+        "summary": "Take back one run that still waits in the queue. Who may start the bot's runs may take one back. A run that started meanwhile goes on. A run already taken back answers as it is. Behind a server setting (off by default): off, the route is not mounted and answers 404 as an unknown path does, and GET /v1/openapi.json leaves it out.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "description": "The bot's id (`bot_…`), as GET /v1/bots lists it, or `nexus` for your own Nexus, made now when you have none"
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "description": "The run's id (`brun_…`), as GET /v1/bots/{id}/runs lists it"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The run, `cancelled`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotRun"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credential (`missing_credential`), or a credential Gateway does not accept (`invalid_credential`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "message": "invalid API key",
+                    "type": "authentication_error",
+                    "code": "invalid_credential"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not hold `routines.use` (`role_required`), or the caller is not a person (`bots_person_only`): a service account, a sandbox or a module key drives no bot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such bot you may drive, or no such run of it (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run already started or ended (`bot_run_started`), so it was not taken back.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "x-nexus-permission": "routines.use"
@@ -42703,7 +43257,7 @@
             }
           },
           "400": {
-            "description": "Not a trigger (`invalid_trigger`): an unknown field, a missing kind or prompt, a prompt over 4000 characters, a `time` trigger without a schedule or another kind with one, `overlap` or `catchUp` on a trigger that is not `time`, an interval under 600 s, a bad cron line or time zone.",
+            "description": "Not a trigger (`invalid_trigger`): an unknown field, a missing kind or prompt, a prompt over 4000 characters, a `time` trigger without a schedule or another kind with one, `overlap` or `catchUp` on a trigger that is not `time`, an interval under 600 s, a bad cron line or time zone. An enabled schedule that runs more often than the bot's `limits.runsPerHour` is `trigger_too_often`, with `runsPerHour` and `limit` in its details.",
             "content": {
               "application/json": {
                 "schema": {
@@ -42807,7 +43361,7 @@
             }
           },
           "400": {
-            "description": "Not a trigger (`invalid_trigger`): an unknown field, a missing kind or prompt, a prompt over 4000 characters, a `time` trigger without a schedule or another kind with one, `overlap` or `catchUp` on a trigger that is not `time`, an interval under 600 s, a bad cron line or time zone.",
+            "description": "Not a trigger (`invalid_trigger`): an unknown field, a missing kind or prompt, a prompt over 4000 characters, a `time` trigger without a schedule or another kind with one, `overlap` or `catchUp` on a trigger that is not `time`, an interval under 600 s, a bad cron line or time zone. An enabled schedule that runs more often than the bot's `limits.runsPerHour` is `trigger_too_often`, with `runsPerHour` and `limit` in its details.",
             "content": {
               "application/json": {
                 "schema": {
@@ -43498,6 +44052,93 @@
         "x-nexus-permission": "routines.use"
       }
     },
+    "/v1/bots/plan/claim": {
+      "post": {
+        "tags": [
+          "Nexus Gateway › Bots"
+        ],
+        "operationId": "claimPlanBotRun",
+        "summary": "Start the oldest waiting run of your bots that use your Claude plan, for your desktop app: call it while the app is open, with the agents this computer has a plan sign-in for. Gateway records that the sign-in exists, never the sign-in. The answer names the run's session and machine: give that machine the sign-in at once. 204 when no run can start. Behind a server setting (off by default): off, the route is not mounted and answers 404 as an unknown path does, and GET /v1/openapi.json leaves it out.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanBotRunClaimRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanBotRunClaim"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No waiting run of your bots can start on your plan now."
+          },
+          "400": {
+            "description": "Not a claim (`invalid_request`): an unknown field, or no `computerId` or `agents`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credential (`missing_credential`), or a credential Gateway does not accept (`invalid_credential`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "example": {
+                  "error": {
+                    "message": "invalid API key",
+                    "type": "authentication_error",
+                    "code": "invalid_credential"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key does not hold `routines.use` (`role_required`), or the caller is not a person (`bots_person_only`): only the bot's owner, with their own sign-in, starts a run on their plan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "This server does not start cloud bots' runs (`bot_runs_off`), so nothing was recorded or started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "routines.use"
+      }
+    },
     "/v1/bots/{id}/sessions": {
       "get": {
         "tags": [
@@ -43909,7 +44550,7 @@
             }
           },
           "503": {
-            "description": "The service's migration that makes bot sessions has not run here yet (`bot_sessions_not_migrated`).",
+            "description": "The service's migration that makes bot sessions has not run here yet (`bot_sessions_not_migrated`). Or: this server does not start cloud bots' runs (`bot_runs_off`), so nothing was queued.",
             "content": {
               "application/json": {
                 "schema": {
@@ -48894,6 +49535,317 @@
         "x-nexus-permission": "sessions.control"
       }
     },
+    "/v1/computers/{computerId}/serve": {
+      "get": {
+        "tags": [
+          "Nexus Gateway › Computers"
+        ],
+        "operationId": "serveComputerSessions",
+        "summary": "A computer's session server socket, a WebSocket: it streams its sessions up and gets its commands down.",
+        "description": "The session server (`docs/session-server.md`). With the person's token and the proof of the computer's runner device (`role` `serve`): the device must be the computer's `runnerDeviceId`, not revoked, and have Remote control accepted (`PUT /v1/computers/consent`). One per computer: a new one closes the old one with `{\"type\":\"bye\",\"reason\":\"replaced\"}` and close code 1000. Text frames, one JSON object each with a `type`, at most 4 MiB. The computer sends `hello`, `session`, `append` (at most 100 events, seqs from the stored `lastSeq + 1` with no gap), `delete`, `control`, `command.state`, `reply`, `ping`, `pong` and `bye`. Gateway answers `hello` with `serverTime` and `sessions` (`sessionId`, `lastSeq`), `session` and `delete` with `stored`, and `append` with `appended` (`lastSeq`, `placeholders`). A refused write gets `error` with `code` `seq_gap` (`expected`), `seq_conflict` (`seq`), `session_store_full`, `session_other_computer`, `session_server_invalid` or `session_server_unavailable`. After `hello`, Gateway sends each queued `command` and `request`, oldest first, and `watching` when the number of viewers of a session changes. Gateway pings every 20 seconds and checks the token, the device, its consent and the organization's setting again at each ping: when one no longer holds, it sends `bye` (`signed_out`, `revoked` or `end_to_end_org`) and closes with 1008. Withdrawing the device's consent (`DELETE /v1/computers/consent`) closes it the same way at once. A socket quiet for 45 seconds is closed. A message over 4 MiB closes it with 1009. When Gateway stops, it closes with 1012.",
+        "parameters": [
+          {
+            "name": "computerId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "description": "The computer's id, as its signed presence names it"
+          },
+          {
+            "name": "Upgrade",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "websocket"
+              ]
+            },
+            "description": "A WebSocket upgrade (RFC 6455)."
+          },
+          {
+            "name": "x-nexus-device-id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "description": "The computer's runner device (`dev_…`): pending or trusted, with a signing key."
+          },
+          {
+            "name": "x-nexus-link-issued-at",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "When the client made the proof, RFC 3339: within 60 seconds of Gateway's clock."
+          },
+          {
+            "name": "x-nexus-link-proof",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The device's Ed25519 signature, base64 with padding, over the UTF-8 bytes of `nexus-session-server-v1\\nserve\\n<gatewayOrigin>\\n<computerId>\\n<deviceId>\\n<issuedAt>`."
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switching Protocols: the socket is open."
+          },
+          "400": {
+            "description": "The request is not a WebSocket upgrade (`websocket_required`), or a proof header is missing (`link_proof_required`) or malformed (`invalid_link_proof`)."
+          },
+          "401": {
+            "description": "No valid token."
+          },
+          "403": {
+            "description": "The proof does not verify (`invalid_signature`), the caller is not a person (`person_required`), the device is not the computer's runner device (`not_runner_device`), or the person has not accepted Remote control on the device (`remote_control_not_enabled`)."
+          },
+          "404": {
+            "description": "No such device of the caller's (`device_not_found`), or no such computer of the caller's (`computer_not_found`)."
+          },
+          "409": {
+            "description": "The organization keeps its sessions end-to-end encrypted (`end_to_end_org`), the device is revoked (`device_not_trusted`), or `issuedAt` is more than 60 seconds from Gateway's clock (`link_proof_stale`)."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "This Gateway has no database (`session_server_unavailable`), or holds its most computer sockets (`session_server_full`): retry after `Retry-After` seconds."
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "sessions.control"
+      }
+    },
+    "/v1/computers/consent": {
+      "parameters": [
+        {
+          "name": "x-nexus-device-id",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          "description": "The device (`dev_…`): the caller's, pending or trusted, with a signing key."
+        },
+        {
+          "name": "x-nexus-link-issued-at",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "description": "When the client made the proof, RFC 3339: within 60 seconds of Gateway's clock."
+        },
+        {
+          "name": "x-nexus-link-proof",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "The device's Ed25519 signature, base64 with padding, over the UTF-8 bytes of `nexus-session-server-v1\\nconsent\\n<gatewayOrigin>\\n\\n<deviceId>\\n<issuedAt>` (the computer line is empty)."
+        }
+      ],
+      "get": {
+        "tags": [
+          "Nexus Gateway › Computers"
+        ],
+        "operationId": "getRemoteControlConsent",
+        "summary": "Whether the person accepted Remote control on this device, and whether the organization keeps sessions end-to-end encrypted.",
+        "description": "The session server (`docs/session-server.md`). With the person's token and the device's proof (`role` `consent`). A client calls it before it shows the \"Enable Remote control\" prompt, and shows no prompt when `endToEnd` is true.",
+        "responses": {
+          "200": {
+            "description": "The device's consent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "acceptedAt",
+                    "endToEnd"
+                  ],
+                  "properties": {
+                    "acceptedAt": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64",
+                      "description": "When the person accepted, Unix milliseconds; null when they did not."
+                    },
+                    "endToEnd": {
+                      "type": "boolean",
+                      "description": "The organization keeps sessions end-to-end encrypted: Gateway holds none, and `PUT` answers 409."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A proof header is missing (`link_proof_required`) or malformed (`invalid_link_proof`)."
+          },
+          "401": {
+            "description": "No valid token."
+          },
+          "403": {
+            "description": "The proof does not verify (`invalid_signature`), or the caller is not a person (`person_required`)."
+          },
+          "404": {
+            "description": "No such device of the caller's (`device_not_found`)."
+          },
+          "409": {
+            "description": "The device is revoked (`device_not_trusted`), or `issuedAt` is more than 60 seconds from Gateway's clock (`link_proof_stale`)."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "This Gateway has no database (`session_server_unavailable`)."
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "sessions.control"
+      },
+      "put": {
+        "tags": [
+          "Nexus Gateway › Computers"
+        ],
+        "operationId": "acceptRemoteControl",
+        "summary": "Records that the person accepted Remote control on this device.",
+        "description": "The session server (`docs/session-server.md`). With the person's token and the device's proof (`role` `consent`). After it, the device may open the session server's sockets. Accepting again keeps the first time.",
+        "responses": {
+          "200": {
+            "description": "Accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "acceptedAt"
+                  ],
+                  "properties": {
+                    "acceptedAt": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "When the person first accepted on this device, Unix milliseconds."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A proof header is missing (`link_proof_required`) or malformed (`invalid_link_proof`)."
+          },
+          "401": {
+            "description": "No valid token."
+          },
+          "403": {
+            "description": "The proof does not verify (`invalid_signature`), or the caller is not a person (`person_required`)."
+          },
+          "404": {
+            "description": "No such device of the caller's (`device_not_found`)."
+          },
+          "409": {
+            "description": "The organization keeps its sessions end-to-end encrypted (`end_to_end_org`), the device is revoked (`device_not_trusted`), or `issuedAt` is more than 60 seconds from Gateway's clock (`link_proof_stale`)."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "This Gateway has no database (`session_server_unavailable`)."
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "sessions.control"
+      },
+      "delete": {
+        "tags": [
+          "Nexus Gateway › Computers"
+        ],
+        "operationId": "withdrawRemoteControl",
+        "summary": "Turns Remote control off on this device.",
+        "description": "The session server (`docs/session-server.md`). With the person's token and the device's proof (`role` `consent`). The device's open session server sockets get `{\"type\":\"bye\",\"reason\":\"revoked\"}` and close with 1008. When the device is the runner of one of the caller's computers, nothing that computer stored stays: its sessions, their events and its commands go. A phone's or browser's withdrawal removes only its consent.",
+        "responses": {
+          "204": {
+            "description": "Withdrawn, or there was no consent."
+          },
+          "400": {
+            "description": "A proof header is missing (`link_proof_required`) or malformed (`invalid_link_proof`)."
+          },
+          "401": {
+            "description": "No valid token."
+          },
+          "403": {
+            "description": "The proof does not verify (`invalid_signature`), or the caller is not a person (`person_required`)."
+          },
+          "404": {
+            "description": "No such device of the caller's (`device_not_found`)."
+          },
+          "409": {
+            "description": "The device is revoked (`device_not_trusted`), or `issuedAt` is more than 60 seconds from Gateway's clock (`link_proof_stale`)."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "This Gateway has no database (`session_server_unavailable`)."
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "sessions.control"
+      }
+    },
     "/v1/computers/{computerId}": {
       "delete": {
         "operationId": "removeComputer",
@@ -51629,7 +52581,7 @@
           "Nexus Gateway › Meetings"
         ],
         "operationId": "createMeeting",
-        "summary": "Start a capture: 201 with the new meeting. A calendar event another member already captures answers 200 with that capture and `created: false`: show \"{recorder.name} is taking notes\".",
+        "summary": "Start a capture: 201 with the new meeting. A calendar event another member already captures answers 200 with that capture and `created: false`: show \"{recorder.name} is taking notes\". With `source: bot` it is Add Nexus: a `scheduled` meeting the notetaker joins.",
         "description": "A desktop capture starts `recording` and leaves out `startedAt`. A Google Meet or Zoom transcript (`source` `google_meet` or `zoom`) gives `startedAt` and starts `ended`, and its notes run at once. Attendees who are members of the organization may read the meeting. The person only: an agent link, a service account or a module key gets 403 (`role_required` or `person_required`).",
         "requestBody": {
           "required": true,
@@ -51695,7 +52647,7 @@
             }
           },
           "400": {
-            "description": "A limit is broken: title 1 to 200 characters, at most 200 attendees, a bad email or `startedAt`, or a Google Meet or Zoom transcript without its `calendar` event (`meeting_invalid`).",
+            "description": "A limit is broken: title 1 to 200 characters, at most 200 attendees, a bad email or `startedAt`, or a Google Meet or Zoom transcript without its `calendar` event (`meeting_invalid`). Add Nexus with no Meet link, no `startsAt`, or with `startedAt`; `series` without `seriesKey` or on another source (`meeting_invalid`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -51705,7 +52657,7 @@
             }
           },
           "403": {
-            "description": "The caller does not hold `chat.use` (`role_required`), is not a person (`person_required`), or the organization turned meetings off (`meetings_policy_off`).",
+            "description": "The caller does not hold `chat.use` (`role_required`), is not a person (`person_required`), or the organization turned meetings off (`meetings_policy_off`). Add Nexus: an outside invitee while your guests setting is `internal_only` (`meetings_guests_not_allowed`), or your organization has not made Google Calendar available (`meetings_calendar_unavailable`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -51715,7 +52667,73 @@
             }
           },
           "409": {
-            "description": "You already record another meeting (`meeting_capture_open`).",
+            "description": "You already record another meeting (`meeting_capture_open`). Add Nexus: the event is over (`meeting_event_over`), or you have not connected your Google Calendar (`meetings_calendar_not_connected`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credential (`missing_credential`), or a credential Gateway does not accept (`invalid_credential`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "Meetings are off on this Gateway (`meetings_disabled`): a server setting is off. The route still mounts. Add Nexus: this server has no notetaker (`meetings_bot_unconfigured`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "chat.use"
+      }
+    },
+    "/v1/meetings/series": {
+      "get": {
+        "tags": [
+          "Nexus Gateway › Meetings"
+        ],
+        "operationId": "listMeetingSeries",
+        "summary": "Your saved settings for recurring meetings.",
+        "description": "The person only: an agent link, a service account or a module key gets 403 (`role_required` or `person_required`). A plain read.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingSeriesList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller does not hold `chat.use` (`role_required`), is not a person (`person_required`), or an agent calls it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -51761,27 +52779,521 @@
         "x-nexus-permission": "chat.use"
       }
     },
-    "/v1/meetings/series": {
+    "/v1/meetings/calendar": {
       "get": {
         "tags": [
           "Nexus Gateway › Meetings"
         ],
-        "operationId": "listMeetingSeries",
-        "summary": "Your saved settings for recurring meetings.",
-        "description": "The person only: an agent link, a service account or a module key gets 403 (`role_required` or `person_required`). A plain read.",
+        "operationId": "getMeetingsCalendar",
+        "summary": "Your Google Calendar events in a window, by start, each with its Nexus meeting and whether you can add Nexus.",
+        "description": "Read with your own `google-calendar` connection. The person only: an agent link, a service account or a module key gets 403 (`role_required` or `person_required`).",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Default: now."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Default: `from` and 7 days. At most 14 days after `from`."
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MeetingSeriesList"
+                  "$ref": "#/components/schemas/MeetingCalendar"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A window that is not RFC 3339 instants with an offset, `to` not after `from`, more than 14 days, or an unknown parameter (`meeting_invalid`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
           },
           "403": {
-            "description": "The caller does not hold `chat.use` (`role_required`), is not a person (`person_required`), or an agent calls it.",
+            "description": "The caller does not hold `chat.use` (`role_required`), or is not a person (`person_required`). Your organization has not made Google Calendar available (`meetings_calendar_unavailable`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "You have not connected your Google Calendar, or its connection expired (`meetings_calendar_not_connected`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Google Calendar answered an error (`meetings_calendar_failed`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credential (`missing_credential`), or a credential Gateway does not accept (`invalid_credential`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "Meetings are off on this Gateway (`meetings_disabled`): a server setting is off. The route still mounts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "chat.use"
+      }
+    },
+    "/v1/meetings/settings": {
+      "get": {
+        "tags": [
+          "Nexus Gateway › Meetings"
+        ],
+        "operationId": "getMeetingsSettings",
+        "summary": "Your own auto-join and external-guests settings, and what your policies make of them.",
+        "description": "The person only: an agent link, a service account or a module key gets 403 (`role_required` or `person_required`).",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingsPersonalSettings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller does not hold `chat.use` (`role_required`), or is not a person (`person_required`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credential (`missing_credential`), or a credential Gateway does not accept (`invalid_credential`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "Meetings are off on this Gateway (`meetings_disabled`): a server setting is off. The route still mounts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "chat.use"
+      },
+      "put": {
+        "tags": [
+          "Nexus Gateway › Meetings"
+        ],
+        "operationId": "putMeetingsSettings",
+        "summary": "Change your own meetings settings. An absent field keeps its value.",
+        "description": "Turning auto-join on while your policies turn meetings off is 403 `meetings_policy_off`. The person only: an agent link, a service account or a module key gets 403 (`role_required` or `person_required`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutMeetingsPersonalSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeetingsPersonalSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not `{ autoJoin?, externalGuests? }` (`meeting_invalid`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller does not hold `chat.use` (`role_required`), or is not a person (`person_required`). The body turns auto-join on while your policies turn meetings off (`meetings_policy_off`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credential (`missing_credential`), or a credential Gateway does not accept (`invalid_credential`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "Meetings are off on this Gateway (`meetings_disabled`): a server setting is off. The route still mounts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "chat.use"
+      }
+    },
+    "/v1/meetings/{id}/pause": {
+      "post": {
+        "tags": [
+          "Nexus Gateway › Meetings"
+        ],
+        "operationId": "pauseMeeting",
+        "summary": "Pause: Nexus stays in the call and stops listening. Turns that start after the pause are dropped.",
+        "description": "The recorder or an invited member. For a bot, the notetaker gets a `pause` command. The person only: an agent link, a service account or a module key gets 403 (`role_required` or `person_required`).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "description": "The meeting's id (`mtg_` and 12 letters or digits)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Meeting"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller does not hold `chat.use` (`role_required`), or is not a person (`person_required`). An owner or admin who is neither the recorder nor invited (`meeting_recorder_only`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such meeting you may read (`meeting_not_found`): an unknown id, a meeting that does not invite you, or a deleted one. A meeting you may not read is not told apart from none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The meeting is not recording (`meeting_state_conflict`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credential (`missing_credential`), or a credential Gateway does not accept (`invalid_credential`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "Meetings are off on this Gateway (`meetings_disabled`): a server setting is off. The route still mounts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "chat.use"
+      }
+    },
+    "/v1/meetings/{id}/resume": {
+      "post": {
+        "tags": [
+          "Nexus Gateway › Meetings"
+        ],
+        "operationId": "resumeMeeting",
+        "summary": "Resume a paused meeting.",
+        "description": "The recorder or an invited member, while their policies let meetings run. For a bot, the notetaker gets a `resume` command. The person only: an agent link, a service account or a module key gets 403 (`role_required` or `person_required`).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "description": "The meeting's id (`mtg_` and 12 letters or digits)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Meeting"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller does not hold `chat.use` (`role_required`), or is not a person (`person_required`). An owner or admin who is neither the recorder nor invited (`meeting_recorder_only`). Your policies turn meetings off (`meetings_policy_off`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such meeting you may read (`meeting_not_found`): an unknown id, a meeting that does not invite you, or a deleted one. A meeting you may not read is not told apart from none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The meeting is not paused (`meeting_state_conflict`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No credential (`missing_credential`), or a credential Gateway does not accept (`invalid_credential`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "Meetings are off on this Gateway (`meetings_disabled`): a server setting is off. The route still mounts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "chat.use"
+      }
+    },
+    "/v1/meetings/{id}/remove": {
+      "post": {
+        "tags": [
+          "Nexus Gateway › Meetings"
+        ],
+        "operationId": "removeMeetingBot",
+        "summary": "Remove Nexus: before it gets in, the meeting is `missed` (`removed`); in the call, it ends (`removed`) and the notes are written. A second remove answers the meeting as it is.",
+        "description": "The recorder or an invited member. In the call, the notetaker gets a `leave` command. The person only: an agent link, a service account or a module key gets 403 (`role_required` or `person_required`).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "description": "The meeting's id (`mtg_` and 12 letters or digits)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Meeting"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller does not hold `chat.use` (`role_required`), or is not a person (`person_required`). An owner or admin who is neither the recorder nor invited (`meeting_recorder_only`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such meeting you may read (`meeting_not_found`): an unknown id, a meeting that does not invite you, or a deleted one. A meeting you may not read is not told apart from none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A Desktop capture: end it instead (`meeting_state_conflict`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -53788,6 +55300,72 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 20
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-nexus-permission": "connectors.use"
+      }
+    },
+    "/v1/connectors/github/code_search": {
+      "post": {
+        "tags": [
+          "Connectors"
+        ],
+        "operationId": "connector_github_code_search",
+        "summary": "github: Search a repository's code with GitHub's code search, such as `greet language:typescript` or `TODO path:src`: 100 files a page, each with its path, blob sha, link and the matching fragments, and the next page. GitHub searches the default branch only, and files under 384 KB only. `estimated_total` is GitHub's estimate, not a count.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "repo",
+                  "query"
+                ],
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "examples": [
+                      "https://github.com/nexus-demo/hello-factory"
+                    ]
+                  },
+                  "query": {
+                    "type": "string",
+                    "description": "Words and GitHub code search qualifiers such as `language:` or `path:`; the repository is added. No `repo:`, `org:` or `user:`.",
+                    "examples": [
+                      "greet language:typescript"
+                    ]
+                  },
+                  "page": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
                   }
                 }
               }
@@ -65254,11 +66832,15 @@
         "type": "object",
         "required": [
           "enabled",
+          "externalGuests",
           "askBeforeExternals"
         ],
         "properties": {
           "enabled": {
             "type": "boolean"
+          },
+          "externalGuests": {
+            "$ref": "#/components/schemas/MeetingExternalGuests"
           },
           "askBeforeExternals": {
             "type": "boolean"
@@ -65268,13 +66850,33 @@
       "MeetingsPolicy": {
         "type": "object",
         "required": [
+          "scope",
+          "team",
           "enabled",
+          "externalGuests",
           "askBeforeExternals",
           "default"
         ],
         "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "organization",
+              "team"
+            ]
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The team's slug; `null` for the organization's policy."
+          },
           "enabled": {
             "type": "boolean"
+          },
+          "externalGuests": {
+            "$ref": "#/components/schemas/MeetingExternalGuests"
           },
           "askBeforeExternals": {
             "type": "boolean"
@@ -65284,15 +66886,20 @@
             "description": "True while nobody chose: these are the defaults."
           },
           "effective": {
-            "$ref": "#/components/schemas/MeetingsPolicyItems"
+            "$ref": "#/components/schemas/MeetingsPolicyItems",
+            "description": "What applies to the scope's people: for a team, the strictest of the organization's and the team's."
           }
         }
       },
       "SetMeetingsPolicy": {
         "type": "object",
+        "additionalProperties": false,
         "properties": {
           "enabled": {
             "type": "boolean"
+          },
+          "externalGuests": {
+            "$ref": "#/components/schemas/MeetingExternalGuests"
           },
           "askBeforeExternals": {
             "type": "boolean"
@@ -65302,31 +66909,38 @@
       "MeetingState": {
         "type": "string",
         "enum": [
+          "scheduled",
+          "joining",
           "recording",
+          "paused",
           "ended",
           "summarizing",
           "ready",
           "delivered",
           "failed",
+          "missed",
           "discarded"
         ],
-        "description": "`recording` → `ended` → `summarizing` → `ready` → `delivered`; `failed` after 3 failed runs or no transcript; `discarded` once deleted."
+        "description": "A Desktop capture: `recording` (and `paused`) → `ended` → `summarizing` → `ready` → `delivered`. A bot meeting first passes `scheduled` → `joining`, or ends `missed` when Nexus never got in. `failed` after 3 failed runs or no transcript; `discarded` once deleted."
       },
       "MeetingSource": {
         "type": "string",
         "enum": [
           "desktop",
           "google_meet",
-          "zoom"
-        ]
+          "zoom",
+          "bot"
+        ],
+        "description": "`bot` is Add Nexus: the notetaker joins the Google Meet call."
       },
       "MeetingChannel": {
         "type": "string",
         "enum": [
           "mic",
-          "system"
+          "system",
+          "call"
         ],
-        "description": "`mic` is the recorder's microphone; `system` is what the Mac plays."
+        "description": "`mic` is the recorder's microphone; `system` is what the Mac plays; `call` is a participant the bot heard."
       },
       "MeetingEndReason": {
         "type": "string",
@@ -65335,7 +66949,11 @@
           "silence",
           "max_length",
           "transcript",
-          "no_heartbeat"
+          "no_heartbeat",
+          "removed",
+          "call_ended",
+          "alone",
+          "guests_joined"
         ]
       },
       "MeetingFailure": {
@@ -65466,7 +67084,7 @@
       },
       "Meeting": {
         "type": "object",
-        "description": "A meeting capture.",
+        "description": "A meeting: a Nexus Desktop capture, a platform transcript, or a bot in the call.",
         "required": [
           "id",
           "title",
@@ -65486,7 +67104,11 @@
           "turnCount",
           "publicLinkAt",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "platform",
+          "scheduledFor",
+          "pausedAt",
+          "missReason"
         ],
         "properties": {
           "id": {
@@ -65501,6 +67123,16 @@
           },
           "source": {
             "$ref": "#/components/schemas/MeetingSource"
+          },
+          "platform": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MeetingPlatform"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "recorder": {
             "$ref": "#/components/schemas/MeetingRecorder"
@@ -65525,6 +67157,14 @@
               "$ref": "#/components/schemas/MeetingAttendee"
             }
           },
+          "scheduledFor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the bot joins: the event's start. `null` for a Desktop capture."
+          },
           "startedAt": {
             "type": "string",
             "format": "date-time"
@@ -65535,6 +67175,14 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "pausedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was paused; kept after a paused call ends."
           },
           "endedAt": {
             "type": [
@@ -65566,6 +67214,20 @@
                 "type": "null"
               }
             ]
+          },
+          "missReason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MeetingMissReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "guestsPresent": {
+            "type": "boolean",
+            "description": "An outsider was in the call or on the invite. Absent reads as false."
           },
           "summaryAttempts": {
             "type": "integer",
@@ -65641,50 +67303,21 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Your open Nexus Desktop capture, recording or paused."
           },
           "externalGuests": {
-            "type": "string",
-            "enum": [
-              "allowed",
-              "internal_only"
-            ],
-            "description": "The strictest guest setting from the caller's applicable policies and their own setting."
+            "$ref": "#/components/schemas/MeetingExternalGuests"
           },
           "autoJoin": {
-            "type": "string",
-            "enum": [
-              "off",
-              "all",
-              "all_except_one_on_one"
-            ]
+            "$ref": "#/components/schemas/MeetingAutoJoin"
           },
           "chatAnswers": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "The bot answers asks in the call."
           },
           "bot": {
-            "type": "object",
-            "required": [
-              "available",
-              "reason"
-            ],
-            "properties": {
-              "available": {
-                "type": "boolean"
-              },
-              "reason": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "enum": [
-                  "calendar_unavailable",
-                  "calendar_not_connected",
-                  "bot_unconfigured",
-                  null
-                ]
-              }
-            }
+            "$ref": "#/components/schemas/MeetingBotAvailability"
           }
         }
       },
@@ -65725,8 +67358,14 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "series": {
+            "type": "boolean",
+            "default": false,
+            "description": "With `source: bot`: Nexus takes notes at every event of `calendar.seriesKey` (All events)."
           }
-        }
+        },
+        "description": "With `source: bot` (Add Nexus): `calendar` names the event's Google Meet link (`meetingUrl`) and `startsAt`; `startedAt` is refused."
       },
       "MeetingHeartbeat": {
         "type": "object",
@@ -66054,7 +67693,9 @@
               "summary",
               "actionItems",
               "turns",
-              "nextAfter"
+              "nextAfter",
+              "participants",
+              "asks"
             ],
             "properties": {
               "speakers": {
@@ -66091,6 +67732,20 @@
                   "null"
                 ],
                 "description": "Pass as `after` for the next page of turns; `null` on the last page."
+              },
+              "participants": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MeetingParticipant"
+                },
+                "description": "The people the bot saw in the call; empty for a Desktop capture."
+              },
+              "asks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MeetingAsk"
+                },
+                "description": "What people asked Nexus in the call."
               }
             }
           }
@@ -66235,7 +67890,8 @@
             ]
           },
           "autoStart": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Nexus takes notes at every event of the series: a bot joins an event with a Meet link; Nexus Desktop offers its capture for any other."
           },
           "sendToMembers": {
             "type": "boolean"
@@ -66294,7 +67950,8 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "MeetingSeriesList": {
         "type": "object",
@@ -66307,6 +67964,370 @@
             "items": {
               "$ref": "#/components/schemas/MeetingSeriesSettings"
             }
+          }
+        }
+      },
+      "MeetingPlatform": {
+        "type": "string",
+        "enum": [
+          "google_meet"
+        ]
+      },
+      "MeetingMissReason": {
+        "type": "string",
+        "enum": [
+          "declined",
+          "not_admitted",
+          "join_failed",
+          "guests_not_allowed",
+          "removed"
+        ],
+        "description": "Why Nexus never got in."
+      },
+      "MeetingAutoJoin": {
+        "type": "string",
+        "enum": [
+          "off",
+          "all",
+          "all_except_one_on_one"
+        ]
+      },
+      "MeetingExternalGuests": {
+        "type": "string",
+        "enum": [
+          "allowed",
+          "internal_only"
+        ],
+        "description": "`internal_only`: Nexus stays out of a meeting with an outside invitee, and the bot leaves when an outsider joins."
+      },
+      "MeetingBotUnavailable": {
+        "type": "string",
+        "enum": [
+          "calendar_unavailable",
+          "calendar_not_connected",
+          "bot_unconfigured"
+        ]
+      },
+      "MeetingCannotAdd": {
+        "type": "string",
+        "enum": [
+          "no_meet_link",
+          "guests_not_allowed",
+          "over",
+          "meetings_off"
+        ]
+      },
+      "MeetingAskVia": {
+        "type": "string",
+        "enum": [
+          "chat",
+          "voice"
+        ]
+      },
+      "MeetingAskState": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "answered",
+          "refused",
+          "expired"
+        ]
+      },
+      "MeetingAskReason": {
+        "type": "string",
+        "enum": [
+          "guests_present",
+          "chat_answers_off",
+          "failed"
+        ]
+      },
+      "MeetingParticipant": {
+        "type": "object",
+        "required": [
+          "label",
+          "displayName",
+          "userId",
+          "email",
+          "outsider",
+          "bot",
+          "present",
+          "firstSeenAt",
+          "lastSeenAt"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outsider": {
+            "type": "boolean"
+          },
+          "bot": {
+            "type": "boolean"
+          },
+          "present": {
+            "type": "boolean"
+          },
+          "firstSeenAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MeetingAsk": {
+        "type": "object",
+        "required": [
+          "id",
+          "via",
+          "askerLabel",
+          "askerUserId",
+          "text",
+          "state",
+          "reason",
+          "answer",
+          "createdAt",
+          "closedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "via": {
+            "$ref": "#/components/schemas/MeetingAskVia"
+          },
+          "askerLabel": {
+            "type": "string"
+          },
+          "askerUserId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MeetingAskState"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MeetingAskReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "closedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "MeetingBotAvailability": {
+        "type": "object",
+        "required": [
+          "available",
+          "reason"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MeetingBotUnavailable"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "description": "Whether you can add Nexus: the server has a notetaker (`bot_unconfigured`), your organization made Google Calendar available (`calendar_unavailable`), and you connected yours (`calendar_not_connected`). The first that fails is the reason."
+      },
+      "MeetingsPersonalItems": {
+        "type": "object",
+        "required": [
+          "autoJoin",
+          "externalGuests"
+        ],
+        "properties": {
+          "autoJoin": {
+            "$ref": "#/components/schemas/MeetingAutoJoin"
+          },
+          "externalGuests": {
+            "$ref": "#/components/schemas/MeetingExternalGuests"
+          }
+        }
+      },
+      "MeetingsPersonalSettings": {
+        "type": "object",
+        "required": [
+          "autoJoin",
+          "externalGuests",
+          "effective",
+          "updatedAt"
+        ],
+        "properties": {
+          "autoJoin": {
+            "$ref": "#/components/schemas/MeetingAutoJoin"
+          },
+          "externalGuests": {
+            "$ref": "#/components/schemas/MeetingExternalGuests"
+          },
+          "effective": {
+            "$ref": "#/components/schemas/MeetingsPersonalItems",
+            "description": "`externalGuests` is the strictest of yours and your policies'; `autoJoin` is `off` while your policies turn meetings off."
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "`null` while you saved nothing: these are the defaults."
+          }
+        }
+      },
+      "PutMeetingsPersonalSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "autoJoin": {
+            "$ref": "#/components/schemas/MeetingAutoJoin"
+          },
+          "externalGuests": {
+            "$ref": "#/components/schemas/MeetingExternalGuests"
+          }
+        }
+      },
+      "MeetingCalendarMeeting": {
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "recorder"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MeetingState"
+          },
+          "recorder": {
+            "$ref": "#/components/schemas/MeetingRecorder"
+          }
+        }
+      },
+      "MeetingCalendarEntry": {
+        "type": "object",
+        "required": [
+          "calendar",
+          "title",
+          "attendeeCount",
+          "oneOnOne",
+          "outsideInvitees",
+          "meeting",
+          "canAdd",
+          "cannotAddReason"
+        ],
+        "properties": {
+          "calendar": {
+            "$ref": "#/components/schemas/MeetingCalendarEvent"
+          },
+          "title": {
+            "type": "string"
+          },
+          "attendeeCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The people invited; rooms and other resources do not count."
+          },
+          "oneOnOne": {
+            "type": "boolean",
+            "description": "Exactly two people, you included."
+          },
+          "outsideInvitees": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Invitees whose address is no member's."
+          },
+          "meeting": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MeetingCalendarMeeting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The event's live meeting in your organization, any member's."
+          },
+          "canAdd": {
+            "type": "boolean"
+          },
+          "cannotAddReason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MeetingCannotAdd"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`null` with `canAdd: false`: Nexus is on the event already."
+          }
+        }
+      },
+      "MeetingCalendar": {
+        "type": "object",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeetingCalendarEntry"
+            },
+            "description": "By start."
           }
         }
       },
@@ -70508,7 +72529,7 @@
         "properties": {
           "key": {
             "type": "string",
-            "description": "The day (YYYY-MM-DD), the agent, the route (`nexus`, `subscription`, `ori`) or the person's userId (empty for a key with no person)."
+            "description": "The day (YYYY-MM-DD), the agent, the route (`nexus`, `subscription`, `ori`), the person's userId (empty for a key with no person) or the location (`local`, `cloud`, `unknown`). With `groupBy=location`, a group has only `key` and `started`."
           },
           "started": {
             "type": "integer",
@@ -70594,7 +72615,8 @@
               "day",
               "agent",
               "via",
-              "person"
+              "person",
+              "location"
             ]
           },
           "totals": {
@@ -70636,6 +72658,29 @@
                 "lost": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "byLocation": {
+                  "type": "object",
+                  "description": "With `groupBy=location` only: the sessions started that day by location. `unknown` is the day's sessions started minus the located ones.",
+                  "properties": {
+                    "local": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "cloud": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "unknown": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "local",
+                    "cloud",
+                    "unknown"
+                  ]
                 }
               },
               "required": [
@@ -72096,6 +74141,13 @@
             "additionalProperties": {
               "type": "integer"
             }
+          },
+          "seats": {
+            "$ref": "#/components/schemas/InvitationSeats"
+          },
+          "seatsAdded": {
+            "type": "integer",
+            "description": "The seats this send bought (`addSeats: true`); 0 when it bought none."
           }
         },
         "required": [
@@ -72104,8 +74156,211 @@
           "checkedClerk",
           "toSend",
           "results",
-          "counts"
+          "counts",
+          "seatsAdded"
         ]
+      },
+      "InvitationSeats": {
+        "type": "object",
+        "description": "On a dry run of an organization whose seats have a limit: the seats the invitations need. A pending invitation or pending team membership holds a seat, so `available` is `free` less `pending`.",
+        "required": [
+          "limit",
+          "free",
+          "pending",
+          "available",
+          "needed",
+          "canBuy",
+          "perSeatUsd",
+          "amountDueUsd",
+          "interval"
+        ],
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "free": {
+            "type": "integer",
+            "description": "The limit less the members who hold a seat."
+          },
+          "pending": {
+            "type": "integer",
+            "description": "People invited or pending in a team who are not members yet, each email once."
+          },
+          "available": {
+            "type": "integer",
+            "description": "max(0, free - pending): the seats new invitations may take."
+          },
+          "needed": {
+            "type": "integer",
+            "description": "The seats to buy before these invitations can be sent; 0 sends as before."
+          },
+          "canBuy": {
+            "type": "boolean",
+            "description": "The seats come from a Stripe plan that is not ending, outside a contract. A partner-code grant cannot buy."
+          },
+          "perSeatUsd": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The plan's recurring price of one seat for `interval`, a decimal string; null when `canBuy` is false."
+          },
+          "amountDueUsd": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The prorated amount due now for `needed` more seats, a decimal string; null when `canBuy` is false."
+          },
+          "interval": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "month",
+              "year",
+              null
+            ]
+          }
+        }
+      },
+      "SeatsView": {
+        "type": "object",
+        "required": [
+          "limit",
+          "source",
+          "assigned",
+          "free",
+          "pending",
+          "max",
+          "canBuy",
+          "members"
+        ],
+        "properties": {
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Null when the organization has no seat limit: every member holds a seat."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "stripe",
+              "grant",
+              null
+            ]
+          },
+          "assigned": {
+            "type": "integer"
+          },
+          "free": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pending": {
+            "type": "integer",
+            "description": "Seats that pending invitations and pending team memberships hold, each email once."
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The most seats a purchase may reach: max(the plan's least seats, members + pending). Null when `canBuy` is false."
+          },
+          "canBuy": {
+            "type": "boolean"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "userId",
+                "role",
+                "holdsSeat"
+              ],
+              "properties": {
+                "userId": {
+                  "type": "string"
+                },
+                "email": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "role": {
+                  "type": "string"
+                },
+                "joinedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "holdsSeat": {
+                  "type": "boolean",
+                  "description": "False: the member waits for a seat."
+                },
+                "assignedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "assignedBy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "SeatNumbers": {
+        "type": "object",
+        "description": "`error.nexus` of 409 `no_free_seat`.",
+        "required": [
+          "needed",
+          "free",
+          "pending",
+          "available",
+          "canBuy"
+        ],
+        "properties": {
+          "needed": {
+            "type": "integer"
+          },
+          "free": {
+            "type": "integer"
+          },
+          "pending": {
+            "type": "integer"
+          },
+          "available": {
+            "type": "integer"
+          },
+          "canBuy": {
+            "type": "boolean"
+          }
+        }
       },
       "AuditEvent": {
         "type": "object",
@@ -75465,6 +77720,19 @@
               "session": {
                 "$ref": "#/components/schemas/SessionSnapshot",
                 "description": "A shared coding-agent session (kind session): its timeline as the sharer's app showed it. Outside the organization: no cost and no usage events"
+              },
+              "rerunnerCount": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The distinct other people whose cloud starts from this public coding session reached a host thread. Present only on getArtifact for the active public source's UI member author in its organization, with the response private and not stored."
+              },
+              "publicSessionReruns": {
+                "type": "boolean",
+                "description": "True when this public coding session can be rerun. Present only on getPublicArtifact for an eligible active public coding session when the feature and the sessions API are enabled."
+              },
+              "publicSessionRevision": {
+                "type": "string",
+                "description": "An opaque revision of the published prompt and model. Present only with publicSessionReruns; send it with publicSessionToken on createSession."
               }
             }
           }
@@ -80331,7 +82599,7 @@
               "failed",
               "gone"
             ],
-            "description": "The desktop's `CloudState`. `queued` waits for a place, the person's next start or the provider; nothing runs. Running time is charged in `creating`, `starting` and `ready`."
+            "description": "The desktop's `CloudState`. `queued` waits for a place, an organization's or person's share, the person's next start or the provider; nothing runs. Running time is charged in `creating`, `starting` and `ready`."
           },
           "error": {
             "type": [
@@ -80380,7 +82648,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "While `queued`: the earliest time Gateway tries to start it (the person's next start, the provider's `nextStartAt`, or the meter's next pass). Null otherwise."
+            "description": "While `queued`: the earliest time Gateway tries to start it. The provider, personal pacing or the next meter pass sets this time. Global, organization and personal limits can delay the start further. Null otherwise."
           },
           "hostOnline": {
             "type": "boolean",
@@ -80482,6 +82750,22 @@
           "originComputerId": {
             "type": "string",
             "description": "Your own computer's id, when a session on it starts this one: Gateway keeps it as the tree's computer, so a local child of this session can go back to it. Ignored when it is not one of your computers."
+          },
+          "publicSessionToken": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "The public coding session link's token to rerun. Send with publicSessionRevision; write-only, and never a URL, log or idempotency key. Invalid, revoked or disabled sources are refused uniformly."
+          },
+          "publicSessionRevision": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "Send the opaque publicSessionRevision from getPublicArtifact with publicSessionToken and an independent body idempotencyKey. If supplied, the Idempotency-Key header must match. Gateway refuses changed sources with 409 public_session_changed before provisioning."
+          },
+          "hostVersion": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[0-9A-Za-z.+-]+$",
+            "description": "The exact `nexus-host` version the app's own host reports. The first turn waits, for three minutes at most, until the machine's host reports it. Absent or blank: no wait. Otherwise not a version: 400 `invalid_host_version`."
           }
         }
       },
@@ -81220,6 +83504,13 @@
               "null"
             ],
             "description": "Send it as `cursor` to read the next page. Null on the last page."
+          },
+          "enabledCloudAgents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentId"
+            },
+            "description": "The agents this Gateway enables for a headless Cloud start: the same catalog predicate and runtime Cloud limits as `POST /v1/sessions`. Absent on an older Gateway: only `claude` and `codex` are then enabled. An explicit empty array enables none."
           }
         }
       },
@@ -81322,6 +83613,10 @@
             "items": {
               "$ref": "#/components/schemas/CloudMachine"
             }
+          },
+          "unavailable": {
+            "type": "string",
+            "description": "Why this organization can start no machine now, as the error code a start is refused with: `cloud_not_enabled` or `cloud_stopped`. Absent when it can."
           }
         }
       },
@@ -81412,6 +83707,14 @@
             "type": "integer",
             "minimum": 0,
             "description": "How many processes the kernel killed for want of memory since the machine started (its cgroup's `oom_kill`, else the system's)."
+          },
+          "nextRunAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the machine's next scheduled run is due, at most 8 days from now; null or absent when there is none. Each report replaces the last one's."
           }
         }
       },
@@ -84503,7 +86806,7 @@
           },
           "referrer": {
             "type": "object",
-            "description": "What the referrer gets when the new person first pays: the months of the plan, or `creditUsd` in credit on a team or credit-only account.",
+            "description": "What the referrer gets once every `referralsPerReward` new people first pay: the months of the plan, or `creditUsd` in credit on a team or credit-only account.",
             "required": [
               "plan",
               "months",
@@ -84521,6 +86824,11 @@
                 "type": "number",
                 "minimum": 0,
                 "description": "The credit in US dollars."
+              },
+              "referralsPerReward": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "How many new people must first pay for one reward. Absent on older Gateways, which reward each one: read it as 1."
               }
             }
           },
@@ -84533,6 +86841,15 @@
             "type": "integer",
             "minimum": 0,
             "description": "How many of the yearly rewards the caller has had. On `GET /v1/referrals` only."
+          },
+          "referralsTowardNext": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many paying referrals count toward the caller's next reward, of `referrer.referralsPerReward`. A referral counts after its 14-day hold and checks. A total only: each person still reads as pending. On `GET /v1/referrals` only."
+          },
+          "welcomeAvailable": {
+            "type": "boolean",
+            "description": "Whether a sign-up with this link still gets the new person's months. False once the link gave all the welcome months it earned: a few to start, more per paying referral, at most a yearly number. Past that the person still signs up, with the free start only. On `GET /v1/ui/referrals/{code}` only."
           }
         }
       },
@@ -88495,6 +90812,10 @@
               "null"
             ]
           },
+          "pays": {
+            "$ref": "#/components/schemas/BotPays",
+            "description": "Who pays from the next run that starts, the waiting ones included. A company bot never pays with `plan`."
+          },
           "paused": {
             "type": "boolean",
             "description": "`false` can't lift a system pause (BotPauseReason)"
@@ -88626,6 +90947,9 @@
               "$ref": "#/components/schemas/BotRunCardSession"
             },
             "description": "On a run card (GET /v1/bots/{id}/runs and the bot session routes): every session the run started, its own per attempt first, then its workers"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/BotRunReason"
           }
         }
       },
@@ -89045,6 +91369,11 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "nextRunAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "A `time` trigger's next run, while its schedule fires. Absent for other triggers, and while the trigger is off or its bot is paused"
           }
         }
       },
@@ -89146,6 +91475,57 @@
           "prompt": {
             "type": "string",
             "description": "The first message, as a cloud run's session would get it."
+          }
+        }
+      },
+      "PlanBotRunClaimRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "computerId",
+          "agents"
+        ],
+        "properties": {
+          "computerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "This computer's own id, the same on each call"
+          },
+          "agents": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "string"
+            },
+            "description": "The bots' agent ids this computer has a plan sign-in for, such as `claude-code`; empty when it has none"
+          },
+          "usedUpUntilMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the account it would use has allowance again, in milliseconds since the epoch; left out when it has some now"
+          }
+        }
+      },
+      "PlanBotRunClaim": {
+        "type": "object",
+        "description": "A run on your plan that started.",
+        "required": [
+          "run",
+          "sessionId",
+          "machineId"
+        ],
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/BotRun"
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "The run's session (`cs_…`)"
+          },
+          "machineId": {
+            "type": "string",
+            "description": "The session's machine (`cm_…`): it waits for the sign-in"
           }
         }
       },
@@ -89333,6 +91713,41 @@
             "type": "integer",
             "minimum": 1,
             "description": "The attempt a `run` session belongs to"
+          },
+          "payer": {
+            "type": "string",
+            "enum": [
+              "plan",
+              "nexus"
+            ],
+            "description": "Who pays for a `run` session's model calls: the owner's own `plan`, or `nexus`, charged to the organization"
+          }
+        }
+      },
+      "BotRunReason": {
+        "type": "object",
+        "description": "In a run's card only: why a queued run waits for something its owner can change, or why a run failed. Absent when the run only waits its turn, or the cause is not known. More codes may come.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "`waiting_for_computer`: the computer with the plan's sign-in is off. `no_plan`: no computer of the owner has one. `plan_used_up`: the allowance is used up until `untilMs`. `budget_limit`: a budget refused the run."
+          },
+          "untilMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "With `plan_used_up`: when the allowance is back, in milliseconds since the epoch"
+          },
+          "level": {
+            "type": "string",
+            "description": "With `budget_limit`: whose limit it is, `person`, `team`, `organization` or `product`"
+          },
+          "limitMicros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "With `budget_limit`: the person's own limit, in micro-dollars"
           }
         }
       },

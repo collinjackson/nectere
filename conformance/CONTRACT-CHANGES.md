@@ -5,6 +5,30 @@ The history of the Nexus API contract, which Nexus serves at <https://api.nexus.
 daily. Core areas (`scope.json`) are listed in full; other areas are counted. An operation is
 "changed" when its own text changed; a change to a shared schema is listed once under the schemas.
 
+## 2026-12-17
+
+- Source: <https://api.nexus.inc/v1/openapi.json>
+- sha256: `0450f2c82232af4e6bed138ad409f5a05861e4cf989a78f459c8e1a2a7c1cc18`
+- `info.version`: 0.45.0 → 0.45.0
+- Operations: 815 → 832
+
+### Added: 17
+
+- **Computers** `DELETE /v1/computers/consent`: Turns Remote control off on this device
+- **Computers** `GET /v1/computers/consent`: Whether the person accepted Remote control on this device, and whether the organization keeps sessions end-to-end encrypted
+- **Computers** `GET /v1/computers/{computerId}/serve`: A computer's session server socket, a WebSocket: it streams its sessions up and gets its commands down
+- **Computers** `PUT /v1/computers/consent`: Records that the person accepted Remote control on this device
+- Other areas: Meetings 6, Orgs 4, Bots 2, Connectors 1
+
+### Changed: 17
+
+- Other areas: Bots 7, Cloud machines 3, Meetings 3, Orgs 2, Analytics 1, Cloud sessions 1
+
+### Changed shared schemas: 27
+
+- Reached by core operations (count): `CloudMachine` (1)
+- Others: 26
+
 ## 2026-12-15
 
 - Source: <https://api.nexus.inc/v1/openapi.json>
