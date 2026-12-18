@@ -5,6 +5,35 @@ The history of the Nexus API contract, which Nexus serves at <https://api.nexus.
 daily. Core areas (`scope.json`) are listed in full; other areas are counted. An operation is
 "changed" when its own text changed; a change to a shared schema is listed once under the schemas.
 
+## 2026-12-18
+
+- Source: <https://api.nexus.inc/v1/openapi.json>
+- sha256: `f75fafe980b494d0be5eb5e7342a4e5cfa93aab44f268c6fb962505bd16aa74f`
+- `info.version`: 0.45.0 → 0.45.0
+- Operations: 815 → 839
+
+### Added: 24
+
+- **Computers** `DELETE /v1/computers/consent`: Turns Remote control off on this device
+- **Computers** `DELETE /v1/computers/{computerId}/sessions/{sessionId}`: Delete a session Gateway holds, with its events
+- **Computers** `GET /v1/computers/consent`: Whether the person accepted Remote control on this device, and whether the organization keeps sessions end-to-end encrypted
+- **Computers** `GET /v1/computers/live`: A viewer's session server socket, a WebSocket: it watches the person's sessions on every computer and steers them
+- **Computers** `GET /v1/computers/sessions`: The sessions Gateway holds for the person, most recently active first
+- **Computers** `GET /v1/computers/{computerId}/serve`: A computer's session server socket, a WebSocket: it streams its sessions up and gets its commands down
+- **Computers** `GET /v1/computers/{computerId}/sessions/{sessionId}/events`: One page of a held session's history, in seq order
+- **Computers** `PUT /v1/computers/consent`: Records that the person accepted Remote control on this device
+- Other areas: Meetings 6, Orgs 6, Bots 2, Analytics 1, Connectors 1
+
+### Changed: 25
+
+- **Agents** `GET /v1/agents/sessions`: This tenant's coding-agent sessions, newest first
+- Other areas: Bots 7, Nexus Gateway 5, Cloud machines 3, Meetings 3, Orgs 3, Analytics 2, Cloud sessions 1
+
+### Changed shared schemas: 36
+
+- Reached by core operations (count): `CloudMachine` (1)
+- Others: 35
+
 ## 2026-12-15
 
 - Source: <https://api.nexus.inc/v1/openapi.json>
