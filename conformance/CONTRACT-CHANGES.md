@@ -5,6 +5,70 @@ The history of the Nexus API contract, which Nexus serves at <https://api.nexus.
 daily. Core areas (`scope.json`) are listed in full; other areas are counted. An operation is
 "changed" when its own text changed; a change to a shared schema is listed once under the schemas.
 
+## 2026-12-23
+
+- Source: <https://api.nexus.inc/v1/openapi.json>
+- sha256: `7ad1e4d4e08bd28dab17c1e2a967c2861374fdee77cada4d4de790b16a297fa3`
+- `info.version`: 0.45.0 → 0.45.0
+- Operations: 815 → 878
+
+### Added: 69
+
+- **Computers** `DELETE /v1/computers/consent`: Turns Remote control off on this device
+- **Computers** `DELETE /v1/computers/{computerId}/machine-devices/{deviceId}`: Removes a same-machine device of the computer
+- **Computers** `DELETE /v1/computers/{computerId}/sessions/{sessionId}`: Delete a session Gateway holds, with its events
+- **Devices** `DELETE /v1/orgs/members/{userId}/device-reset`: Cancel a member's waiting device reset that started in this organization (owners and admins)
+- **Computers** `GET /v1/computers/consent`: Whether the person accepted Remote control on this device, and whether the organization keeps sessions end-to-end encrypted
+- **Computers** `GET /v1/computers/live`: A viewer's session server socket, a WebSocket: it watches the person's sessions on every computer and steers them
+- **Computers** `GET /v1/computers/machine-devices`: Your same-machine devices that count now, with their proofs
+- **Computers** `GET /v1/computers/sessions`: The sessions Gateway holds for the person, most recently active first
+- **Computers** `GET /v1/computers/{computerId}/serve`: A computer's session server socket, a WebSocket: it streams its sessions up and gets its commands down
+- **Computers** `GET /v1/computers/{computerId}/sessions/{sessionId}/events`: One page of a held session's history, in seq order
+- **Devices** `GET /v1/devices/notices`: Always empty: a new device is an email now
+- **Devices** `GET /v1/devices/reset`: Your waiting device reset, or null
+- **Devices** `GET /v1/orgs/members/{userId}/device-reset`: A member's waiting device reset that started in this organization, or null (owners and admins)
+- **Devices** `POST /v1/devices/reset/cancel`: Cancel your waiting device reset from one of your trusted devices: "Not me"
+- **Devices** `POST /v1/devices/reset/claim`: Claim your device reset with the code your admin gave you: this device becomes your root
+- **Devices** `POST /v1/devices/{id}/notice/dismiss`: Always 404: no new-device notice is ever open
+- **Devices** `POST /v1/orgs/members/{userId}/device-reset`: Start a reset of a member's devices, for a member who lost every device and has no recovery key (owners and admins)
+- **Computers** `PUT /v1/computers/consent`: Records that the person accepted Remote control on this device
+- **Computers** `PUT /v1/computers/{computerId}/machine-devices/{deviceId}`: The computer's runner device vouches that another device of the person runs on the same machine
+- Other areas: Projects 14, Bots 7, Orgs 7, Meetings 6, Analytics 5, Nexus Gateway 5, Connectors 4, Cloud machines 2
+
+### Removed: 6
+
+- **Computers** `GET /v1/computers/{computerId}/requests/inbox`: Read at most 20 queued encrypted computer requests
+- **Computers** `GET /v1/computers/{computerId}/requests/{id}`: Reconcile an encrypted computer request after expiry
+- **Synced sessions** `GET /v1/threads/{threadId}/control`: Read whether your Code session accepts phone control
+- **Computers** `POST /v1/computers/{computerId}/requests`: Submit an encrypted request to your computer
+- **Computers** `POST /v1/computers/{computerId}/requests/{id}/claim`: Claim a computer request once
+- **Computers** `POST /v1/computers/{computerId}/requests/{id}/reply`: Store a signed encrypted reply for the exact sender
+
+### Changed: 65
+
+- **Agents** `GET /v1/agents/sessions`: This tenant's coding-agent sessions, newest first
+- **Agents** `GET /v1/agents/sessions/export.csv`: Every coding-agent session of the organization that matches the filters, as CSV (owners and admins)
+- **Agents** `GET /v1/agents/sessions/export.jsonl`: Every coding-agent session of the organization that matches the filters, as JSON Lines (owners and admins)
+- **Computers** `GET /v1/computers/stream`: Your Code commands' new states and your local sessions' inputs, live, as server-sent events
+- **Computers** `GET /v1/computers/{computerId}/link/connect`: A phone's leg to one of your computers, a WebSocket (device link v1)
+- **Computers** `GET /v1/computers/{computerId}/link/host`: A computer's link host control connection, a WebSocket (device link v1)
+- **Synced sessions** `GET /v1/devices/{runnerDeviceId}/code-commands`: Read queued encrypted commands across your runner's sessions
+- **Synced sessions** `GET /v1/threads/{threadId}/commands`: Read up to 20 queued commands for your trusted runner
+- **Synced sessions** `GET /v1/threads/{threadId}/commands/{commandId}`: Read the delivery state of your own Code command
+- **Agents** `POST /v1/agents/sessions`: Open a session before launching an agent
+- **Agents** `POST /v1/agents/sessions/{id}/usage`: Report own-plan session usage as an OpenTelemetry logs export (OTLP/HTTP JSON)
+- **Synced sessions** `POST /v1/threads/{threadId}/commands`: Queue an encrypted command for your own Code session
+- **Synced sessions** `POST /v1/threads/{threadId}/commands/{commandId}/claim`: Claim a Code command once before executing it
+- **Synced sessions** `POST /v1/threads/{threadId}/commands/{commandId}/result`: Report a claimed Code command completed or rejected
+- **Agents** `PUT /v1/agents/access`: Choose the route each of your coding agents takes when you name none (`nexus agents use`), in every client: `gateway` or `subscription`; null forgets it (the default: subscription, or gateway when the organization turned subscription mode off)
+- **Synced sessions** `PUT /v1/threads/{threadId}/control`: Renew a signed, locally enabled Code runner lease
+- Other areas: Cloud machines 9, Bots 8, Orgs 6, Cloud sessions 5, Nexus Gateway 5, Analytics 4, Cloud sandboxes 3, Connectors 3, Meetings 3, Account 1, GitHub 1, Models 1
+
+### Changed shared schemas: 66
+
+- Reached by core operations (count): `AgentSessionStatus` (2), `AgentId` (9), `AgentPolicy` (1), `AgentSession` (5), `CloudMachine` (1), `DeviceList` (1), `Session` (1)
+- Others: 59
+
 ## 2026-12-15
 
 - Source: <https://api.nexus.inc/v1/openapi.json>
